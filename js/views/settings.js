@@ -2,6 +2,7 @@ import * as db from '../db.js';
 import { confirmSheet, toast } from '../ui.js';
 import { todayStr, fmtDateShort } from '../utils.js';
 import { isFinished } from '../stats.js';
+import { appVersion } from '../update.js';
 
 const REST_OPTIONS = [0, 45, 60, 90, 120, 150, 180, 240, 300];
 const restLabel = (s) => (s === 0 ? 'Desactivado' : s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min`);
@@ -12,6 +13,7 @@ export default async function settingsView(el) {
   ]);
   const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
   const total = workouts.filter(isFinished).length;
+  const version = await appVersion();
 
   el.innerHTML = `
     <div class="page-head"><h1>Ajustes</h1></div>
@@ -44,7 +46,7 @@ export default async function settingsView(el) {
       </div>` : ''}
     ${persisted ? '<p class="muted small" style="margin:0 4px">✅ Almacenamiento protegido por el navegador.</p>' : ''}
 
-    <p class="muted small" style="text-align:center;margin-top:32px">GymLog · v1</p>
+    <p class="muted small" style="text-align:center;margin-top:32px">GymLog${version ? ` · versión ${version.startsWith('__') ? 'de desarrollo' : version}` : ''}</p>
   `;
 
   el.querySelector('[data-rest]').onchange = async (e) => {

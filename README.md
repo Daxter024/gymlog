@@ -38,5 +38,10 @@ Los datos están en IndexedDB, en el navegador del dispositivo. Si se borran los
 - `js/stats.js`: volumen, 1RM y récords.
 - `js/workouts.js`: crear, terminar y borrar entrenamientos.
 - `js/views/`: una pantalla por archivo.
-- `sw.js`: caché sin conexión. **Sube `CACHE` (`gymlog-v1` → `v2`…) al añadir archivos.** Los cambios de código se ven en la segunda recarga.
+- `sw.js`: caché sin conexión y actualizaciones. **Si añades un archivo, inclúyelo en `ASSETS`** (la Action falla si falta alguno). En local (`__BUILD__`) siempre se sirve lo último de la red.
+- `js/update.js`: aviso de «Nueva versión disponible».
 - `docs/ESTUDIO_REQUISITOS.md`: estudio de requisitos completo. La sección 1.1 es el alcance actual.
+
+## Publicar una versión nueva
+
+Basta con hacer `git push` a `main`. La Action `.github/workflows/pages.yml` pone el commit como versión en `sw.js` y publica en GitHub Pages. La app instalada detecta la versión nueva al abrirse o al volver a ella (y cada hora) y muestra el aviso **«Nueva versión disponible · Actualizar»**. Los datos se conservan. La versión instalada aparece al final de Ajustes.
