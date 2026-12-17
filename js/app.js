@@ -15,6 +15,7 @@ import exercisesView from './views/exercises.js';
 import exerciseDetail from './views/exercise-detail.js';
 import settingsView from './views/settings.js';
 import yearView from './views/year.js';
+import progressView from './views/progress.js';
 
 const routes = [
   [/^\/$/, calendarView, 'cal'],
@@ -24,8 +25,9 @@ const routes = [
   [/^\/train$/, trainView, 'train'],
   [/^\/routines$/, routinesView, 'routines'],
   [/^\/routine\/([^/]+)$/, routineEdit, 'routines'],
-  [/^\/exercises$/, exercisesView, 'exercises'],
-  [/^\/exercise\/([^/]+)$/, exerciseDetail, 'exercises'],
+  [/^\/progress$/, progressView, 'progress'],
+  [/^\/exercises$/, exercisesView, 'progress'],
+  [/^\/exercise\/([^/]+)$/, exerciseDetail, 'progress'],
   [/^\/settings$/, settingsView, 'settings'],
 ];
 
@@ -33,7 +35,7 @@ const NAV = [
   ['cal', '#/', 'calendar', 'Calendario'],
   ['routines', '#/routines', 'list', 'Rutinas'],
   ['train', '#/train', 'plus', 'Entrenar'],
-  ['exercises', '#/exercises', 'dumbbell', 'Ejercicios'],
+  ['progress', '#/progress', 'chart', 'Progreso'],
   ['settings', '#/settings', 'settings', 'Ajustes'],
 ];
 

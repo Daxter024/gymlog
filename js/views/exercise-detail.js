@@ -4,7 +4,7 @@ import { icon, actionSheet, promptSheet, confirmSheet, toast, openSheet } from '
 import {
   esc, fmtNum, fmtDateShort, fmtVolume, parseYmd, MONTHS_SHORT, go,
 } from '../utils.js';
-import { exerciseHistory, unitOf } from '../stats.js';
+import { exerciseHistory, unitOf, trend } from '../stats.js';
 
 const METRICS = [
   { key: 'bestE1rm', label: '1RM estimado', unit: 'kg' },
@@ -30,6 +30,10 @@ function chartSvg(points, unit) {
   const x = (i) => (points.length === 1 ? (P.l + W - P.r) / 2 : P.l + (i * (W - P.l - P.r)) / (points.length - 1));
   const y = (v) => P.t + (1 - (v - min) / (max - min)) * (H - P.t - P.b);
   const line = points.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+  const t = trend(vals);
+  const trendLine = points.length > 2
+    ? `<line x1="${x(0)}" y1="${y(t(0))}" x2="${x(points.length - 1)}" y2="${y(t(points.length - 1))}" stroke="#FACC15" stroke-width="1.5" stroke-dasharray="5 4" opacity=".8"/>`
+    : '';
   const area = `${x(0)},${H - P.b} ${line} ${x(points.length - 1)},${H - P.b}`;
   const grid = [0, 0.5, 1].map((f) => {
     const v = min + (max - min) * f;
@@ -44,11 +48,12 @@ function chartSvg(points, unit) {
       <stop offset="0" stop-color="#7C5CFF" stop-opacity=".35"/><stop offset="1" stop-color="#7C5CFF" stop-opacity="0"/></linearGradient></defs>
     ${grid}
     ${points.length > 1 ? `<polygon points="${area}" fill="url(#g)"/><polyline points="${line}" fill="none" stroke="#9B85FF" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : ''}
+    ${trendLine}
     ${points.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.v)}" r="${i === points.length - 1 ? 4.5 : 3}" fill="${i === points.length - 1 ? '#fff' : '#9B85FF'}"/>`).join('')}
     <text class="chart-axis" x="${P.l}" y="${H - 6}">${lbl(points[0])}</text>
     ${points.length > 1 ? `<text class="chart-axis" x="${W - P.r}" y="${H - 6}" text-anchor="end">${lbl(last)}</text>` : ''}
   </svg>
-  <div class="muted small" style="text-align:right;margin-top:4px">Último: <b style="color:var(--text)">${fmtNum(last.v)}${unit ? ` ${unit}` : ''}</b></div>`;
+  <div class="muted small" style="display:flex;justify-content:space-between;margin-top:4px">${points.length > 2 ? '<span><span style="color:#FACC15">- - -</span> tendencia</span>' : '<span></span>'}<span>Último: <b style="color:var(--text)">${fmtNum(last.v)}${unit ? ` ${unit}` : ''}</b></span></div>`;
 }
 
 export default async function exerciseDetail(el, [id]) {

@@ -17,6 +17,7 @@ export default async function exercisesView(el) {
 
   el.innerHTML = `
     <div class="page-head">
+      <a class="icon-btn" href="#/progress" aria-label="Volver a Progreso">${icon('left')}</a>
       <h1>Ejercicios</h1>
       <button class="btn btn-sm" data-new>${icon('plus', 18)} Nuevo</button>
     </div>

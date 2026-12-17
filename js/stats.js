@@ -71,7 +71,7 @@ export function computePRs(all) {
     const bestInWorkout = new Map(); // exId -> {value, key}
     w.exercises.forEach((e, ei) => {
       e.sets.forEach((s, si) => {
-        if (!validSet(s)) return;
+        if (!validSet(s) || s.drop) return;
         const v = e1rm(s.weight, s.reps);
         const cur = bestInWorkout.get(e.exerciseId);
         if (v > 0 && (!cur || v > cur.value)) bestInWorkout.set(e.exerciseId, { value: v, key: `${w.id}:${ei}:${si}` });
@@ -93,15 +93,54 @@ export function exerciseHistory(all, exerciseId) {
     const sets = w.exercises
       .filter((e) => e.exerciseId === exerciseId)
       .flatMap((e) => e.sets.filter(validSet));
-    if (!sets.length) continue;
+    // Las métricas de fuerza usan solo las series principales: los drop sets van fatigados.
+    const main = sets.filter((s) => !s.drop);
+    if (!main.length) continue;
+    const bestSet = main.reduce((b, s) => (e1rm(s.weight, s.reps) > e1rm(b.weight, b.reps)
+      || (!s.weight && !b.weight && s.reps > b.reps) ? s : b), main[0]);
     out.push({
       workout: w,
       sets,
-      bestE1rm: Math.max(...sets.map((s) => e1rm(s.weight, s.reps))),
-      maxWeight: Math.max(...sets.map((s) => s.weight || 0)),
-      maxReps: Math.max(...sets.map((s) => s.reps)),
+      bestSet,
+      bestE1rm: e1rm(bestSet.weight, bestSet.reps),
+      maxWeight: Math.max(...main.map((s) => s.weight || 0)),
+      maxReps: Math.max(...main.map((s) => s.reps)),
       volume: sets.reduce((sum, s) => sum + (s.weight || 0) * s.reps, 0),
     });
   }
   return out;
+}
+
+/**
+ * Progreso de un ejercicio a partir de su historial (exerciseHistory).
+ * Métrica: 1RM estimado de la mejor serie (o repeticiones máximas si es sin peso).
+ * El % compara la media de las primeras sesiones con la de las últimas (3 y 3 si hay ≥ 6),
+ * para que un día bueno o malo suelto no lo distorsione.
+ */
+export function progressOf(hist) {
+  const bodyweight = hist.every((h) => !h.maxWeight);
+  const key = bodyweight ? 'maxReps' : 'bestE1rm';
+  const values = hist.map((h) => h[key]);
+  const n = values.length;
+  const k = n >= 6 ? 3 : Math.max(1, Math.floor(n / 2));
+  const avg = (a) => a.reduce((s, x) => s + x, 0) / a.length;
+  const start = avg(values.slice(0, k));
+  const end = avg(values.slice(-k));
+  const pct = start ? (end / start - 1) * 100 : 0;
+  return {
+    key, bodyweight, values, pct, first: hist[0], last: hist[n - 1],
+  };
+}
+
+/** Recta de regresión (mínimos cuadrados) sobre los índices: devuelve f(i). */
+export function trend(values) {
+  const n = values.length;
+  if (n < 2) return () => values[0];
+  const mx = (n - 1) / 2;
+  const my = values.reduce((s, v) => s + v, 0) / n;
+  let num = 0;
+  let den = 0;
+  values.forEach((v, i) => { num += (i - mx) * (v - my); den += (i - mx) ** 2; });
+  const b = den ? num / den : 0;
+  return (i) => my + b * (i - mx);
 }

@@ -479,3 +479,16 @@ tr.done .check-btn { background: var(--success); color: #fff; }
 .ym-grid i.future { color: var(--faint); opacity: .6; }
 .ym-grid i.on { background: var(--accent); color: #fff; font-weight: 800; }
 .ym-grid i.today { box-shadow: inset 0 0 0 1.5px var(--accent-2); }
+
+/* ---------- Progreso ---------- */
+.prog-legend { display: flex; justify-content: center; gap: 14px; margin-top: 10px; font-weight: 700; }
+.up { color: var(--success); }
+.down { color: var(--danger); }
+.flat { color: var(--muted); }
+.prog-item { display: flex; gap: 12px; align-items: center; }
+.prog-main { flex: 1; min-width: 0; }
+.prog-main h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prog-sets { margin-top: 6px; font-size: 14px; }
+.prog-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
+.spark { width: 96px; height: 34px; display: block; }
+.pct { font-size: 17px; font-weight: 800; }
