@@ -1,5 +1,5 @@
 import * as db from '../db.js';
-import { confirmSheet, toast } from '../ui.js';
+import { confirmSheet, actionSheet, toast } from '../ui.js';
 import { todayStr, fmtDateShort } from '../utils.js';
 import { isFinished } from '../stats.js';
 import { appVersion } from '../update.js';
@@ -86,10 +86,16 @@ export default async function settingsView(el) {
     if (!file) return;
     try {
       const data = JSON.parse(await file.text());
+      if (data?.app !== 'gymlog') throw new Error('El archivo no es una copia de seguridad de GymLog');
       const n = data.workouts?.length ?? 0;
-      if (!(await confirmSheet(`Se reemplazarán TODOS tus datos actuales por la copia (${n} entrenamientos). ¿Continuar?`, { ok: 'Reemplazar', danger: true }))) return;
-      await db.importAll(data);
-      toast('Copia importada');
+      const mode = await actionSheet(`El archivo tiene ${n} entrenamientos`, [
+        { label: 'Añadir a mis datos', value: 'merge', primary: true },
+        { label: 'Reemplazar todo por la copia', value: 'replace', danger: true },
+      ]);
+      if (!mode) return;
+      if (mode === 'replace' && !(await confirmSheet('Se borrarán TODOS tus datos actuales y se sustituirán por la copia. ¿Continuar?', { ok: 'Reemplazar', danger: true }))) return;
+      await db.importAll(data, { replace: mode === 'replace' });
+      toast(mode === 'replace' ? 'Copia importada' : `Añadidos ${n} entrenamientos`);
       settingsView(el);
     } catch (err) {
       toast(err.message.includes('GymLog') ? err.message : 'No se pudo leer el archivo');

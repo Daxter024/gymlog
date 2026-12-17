@@ -2,7 +2,7 @@ import * as db from '../db.js';
 import { icon, confirmSheet, toast } from '../ui.js';
 import { esc, fmtDateLong, fmtNum, fmtVolume, fmtMinutes, go } from '../utils.js';
 import {
-  validSet, workoutVolume, countSets, durationMin, computePRs, e1rm,
+  validSet, workoutVolume, countSets, durationMin, computePRs, e1rm, unitOf, setLabels,
 } from '../stats.js';
 import { startWorkout, structureOf, deleteWorkout } from '../workouts.js';
 
@@ -45,15 +45,16 @@ export default async function workoutDetail(el, [id]) {
 
     ${w.exercises.map((e, ei) => {
     const ex = exMap.get(e.exerciseId);
+    const labels = setLabels(e.sets.filter(validSet));
     const sets = e.sets.map((s, si) => ({ s, si })).filter(({ s }) => validSet(s));
     if (!sets.length) return '';
     return `<div class="card detail-ex">
         <h3><a href="#/exercise/${esc(e.exerciseId)}">${esc(ex?.name || 'Ejercicio eliminado')}</a>
           <div class="muscle">${esc(ex?.muscle || '')}</div></h3>
         ${sets.map(({ s, si }, n) => `
-          <div class="set-line">
-            <span class="set-idx">${n + 1}</span>
-            <span class="val">${s.weight ? `${fmtNum(s.weight)} kg × ${s.reps}` : `${s.reps} reps`}</span>
+          <div class="set-line ${s.drop ? 'drop' : ''}">
+            <span class="set-idx">${labels[n]}</span>
+            <span class="val">${s.weight ? `${fmtNum(s.weight)} ${unitOf(ex)} × ${s.reps}` : `${s.reps} reps`}${s.drop ? ' <small class="muted">drop set</small>' : ''}</span>
             ${prs.has(`${w.id}:${ei}:${si}`) ? '<span class="pr-badge">PR</span>' : ''}
             ${s.weight && s.reps > 1 ? `<span class="e1rm">1RM ≈ ${fmtNum(e1rm(s.weight, s.reps))}</span>` : ''}
           </div>`).join('')}

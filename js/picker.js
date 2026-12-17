@@ -14,6 +14,8 @@ export async function createExerciseSheet(initialName = '') {
            <input class="input" name="name" value="${esc(initialName)}" autocomplete="off" required></label>
          <label class="field"><span>Grupo muscular</span>
            <select class="input" name="muscle">${MUSCLES.map((m) => `<option>${m}</option>`).join('')}</select></label>
+         <label class="field" style="display:flex;align-items:center;gap:10px"><input type="checkbox" name="perSide" style="width:20px;height:20px">
+           <span style="margin:0;text-transform:none;letter-spacing:0;font-size:15px;color:var(--text)">Apuntar el peso por lado (barra o máquina con discos)</span></label>
          <div class="sheet-actions">
            <button class="btn btn-primary" type="submit">Crear</button>
            <button class="btn btn-ghost" type="button" data-cancel>Cancelar</button>
@@ -28,7 +30,9 @@ export async function createExerciseSheet(initialName = '') {
             e.preventDefault();
             const name = form.name.value.trim();
             if (!name) return;
-            created = { id: `c-${uid()}`, name, muscle: form.muscle.value, isCustom: true };
+            created = {
+              id: `c-${uid()}`, name, muscle: form.muscle.value, isCustom: true, perSide: form.perSide.checked,
+            };
             await db.put('exercises', created);
             toast('Ejercicio creado');
             close();

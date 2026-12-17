@@ -4,7 +4,7 @@ import { icon, actionSheet, promptSheet, confirmSheet, toast, openSheet } from '
 import {
   esc, fmtNum, fmtDateShort, fmtVolume, parseYmd, MONTHS_SHORT, go,
 } from '../utils.js';
-import { exerciseHistory } from '../stats.js';
+import { exerciseHistory, unitOf } from '../stats.js';
 
 const METRICS = [
   { key: 'bestE1rm', label: '1RM estimado', unit: 'kg' },
@@ -63,6 +63,8 @@ export default async function exerciseDetail(el, [id]) {
   const bodyweight = hist.length && bestW === 0;
   const metrics = bodyweight ? METRICS.filter((m) => m.key === 'maxReps') : METRICS;
   let metric = metrics.find((m) => m.key === lastMetric) || metrics[0];
+  const unit = unitOf(ex);
+  const unitFor = (m) => (m.unit === 'kg' && m.key !== 'volume' ? unit : m.unit);
 
   const bestSetText = () => {
     let best = null;
@@ -73,14 +75,14 @@ export default async function exerciseDetail(el, [id]) {
   el.innerHTML = `
     <div class="page-head">
       <button class="icon-btn" data-back aria-label="Volver">${icon('left')}</button>
-      <div style="flex:1;min-width:0"><h1 style="font-size:24px">${esc(ex.name)}</h1><div class="muted small">${esc(ex.muscle)}${ex.isCustom ? ' · ejercicio propio' : ''}</div></div>
-      ${ex.isCustom ? `<button class="icon-btn" data-menu aria-label="Opciones">${icon('more', 20)}</button>` : ''}
+      <div style="flex:1;min-width:0"><h1 style="font-size:24px">${esc(ex.name)}</h1><div class="muted small">${esc(ex.muscle)}${ex.perSide ? ' · peso por lado' : ''}${ex.isCustom ? ' · ejercicio propio' : ''}</div></div>
+      <button class="icon-btn" data-menu aria-label="Opciones">${icon('more', 20)}</button>
     </div>
     ${hist.length ? `
       <div class="stats">
         ${bodyweight
     ? `<div class="stat"><b>${Math.max(...hist.map((h) => h.maxReps))}</b><span>Reps máx.</span></div>`
-    : `<div class="stat"><b>${fmtNum(bestE1)}</b><span>1RM est. (kg)</span></div>
+    : `<div class="stat"><b>${fmtNum(bestE1)}</b><span>1RM est. (${unit})</span></div>
            <div class="stat"><b>${bestSetText()}</b><span>Mejor serie</span></div>`}
         <div class="stat"><b>${hist.length}</b><span>Sesiones</span></div>
       </div>
@@ -93,7 +95,7 @@ export default async function exerciseDetail(el, [id]) {
         <a class="card card-link" href="#/workout/${h.workout.id}" style="display:block">
           <div style="display:flex;justify-content:space-between;margin-bottom:6px">
             <b>${fmtDateShort(h.workout.date)}</b><span class="muted small">${esc(h.workout.name || '')}</span></div>
-          <div class="num" style="color:var(--muted);font-size:14px">${h.sets.map((s) => (s.weight ? `${fmtNum(s.weight)}×${s.reps}` : `${s.reps} reps`)).join(' · ')}</div>
+          <div class="num" style="color:var(--muted);font-size:14px">${h.sets.map((s) => `${s.drop ? '↘' : ''}${s.weight ? `${fmtNum(s.weight)}×${s.reps}` : `${s.reps} reps`}`).join(' · ')}</div>
           ${h.volume ? `<div class="small muted" style="margin-top:4px">Volumen ${fmtVolume(h.volume)} · 1RM ≈ ${fmtNum(h.bestE1rm)} kg</div>` : ''}
         </a>`).join('')}`
     : '<div class="empty"><div class="big">📈</div>Todavía no has hecho este ejercicio.<br><small>Cuando lo registres verás aquí tu progreso.</small></div>'}
@@ -105,7 +107,7 @@ export default async function exerciseDetail(el, [id]) {
     const c = el.querySelector('[data-chart]');
     if (!c) return;
     el.querySelectorAll('[data-metric]').forEach((b) => b.classList.toggle('on', b.dataset.metric === metric.key));
-    c.innerHTML = chartSvg(hist.map((h) => ({ date: h.workout.date, v: h[metric.key] })), metric.unit);
+    c.innerHTML = chartSvg(hist.map((h) => ({ date: h.workout.date, v: h[metric.key] })), unitFor(metric));
   };
   drawChart();
   el.querySelector('.chart-card .chips')?.addEventListener('click', (e) => {
@@ -118,11 +120,17 @@ export default async function exerciseDetail(el, [id]) {
 
   el.querySelector('[data-menu]')?.addEventListener('click', async () => {
     const choice = await actionSheet(ex.name, [
+      { label: ex.perSide ? 'Peso total (no por lado)' : 'Apuntar el peso por lado', value: 'side' },
       { label: 'Renombrar', value: 'rename' },
       { label: 'Cambiar grupo muscular', value: 'muscle' },
-      { label: 'Eliminar ejercicio', value: 'delete', danger: true },
+      ...(ex.isCustom ? [{ label: 'Eliminar ejercicio', value: 'delete', danger: true }] : []),
     ]);
-    if (choice === 'rename') {
+    if (choice === 'side') {
+      ex.perSide = !ex.perSide;
+      await db.put('exercises', ex);
+      toast(ex.perSide ? 'Ahora el peso se apunta por lado' : 'Ahora el peso es el total');
+      location.reload();
+    } else if (choice === 'rename') {
       const name = await promptSheet('Renombrar ejercicio', { value: ex.name });
       if (name) { ex.name = name; await db.put('exercises', ex); location.reload(); }
     } else if (choice === 'muscle') {

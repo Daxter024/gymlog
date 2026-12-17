@@ -4,7 +4,9 @@ import { icon, confirmSheet, actionSheet, toast } from '../ui.js';
 import {
   esc, fmtDateLong, fmtElapsed, fmtNum, parseNum, todayStr, go,
 } from '../utils.js';
-import { previousSets, hasValidSets, validSet } from '../stats.js';
+import {
+  previousSets, hasValidSets, validSet, unitOf, setLabels,
+} from '../stats.js';
 import {
   newSet, finishWorkout, deleteWorkout, prune,
 } from '../workouts.js';
@@ -74,10 +76,10 @@ export default async function workoutEdit(el, [id]) {
         <label class="field"><span>Duración (min)</span><input class="input" data-f="durationMin" inputmode="numeric" value="${w.durationMin ?? ''}" placeholder="—"></label>
       </div>`);
 
-  const setRow = (e, ei, s, si) => {
+  const setRow = (e, ei, s, si, label) => {
     const p = prevFor(e.exerciseId)[si];
     return `<tr data-si="${si}" class="${isActive && s.done ? 'done' : ''}">
-      <td class="c-idx">${si + 1}</td>
+      <td class="c-idx ${s.drop ? 'is-drop' : ''}" ${si > 0 ? 'data-act="toggle-drop"' : ''} title="${si > 0 ? 'Tocar para marcar o quitar drop set' : ''}">${label}</td>
       <td class="c-prev">${prevText(p)}</td>
       <td class="c-in"><input class="set-input" data-f="weight" inputmode="decimal" value="${s.weight != null ? String(s.weight).replace('.', ',') : ''}" placeholder="${p?.weight ? fmtNum(p.weight) : 'kg'}" aria-label="Peso"></td>
       <td class="c-in"><input class="set-input" data-f="reps" inputmode="numeric" value="${s.reps ?? ''}" placeholder="${p?.reps ?? 'reps'}" aria-label="Repeticiones"></td>
@@ -89,14 +91,15 @@ export default async function workoutEdit(el, [id]) {
 
   const exCard = (e, ei) => {
     const ex = exMap.get(e.exerciseId);
+    const labels = setLabels(e.sets);
     return `<div class="card ex-card" data-ei="${ei}">
       <div class="ex-top">
         <div class="ex-name"><a href="#/exercise/${esc(e.exerciseId)}">${esc(ex?.name || 'Ejercicio eliminado')}</a><small>${esc(ex?.muscle || '')}</small></div>
         <button class="icon-btn" data-act="ex-menu" aria-label="Opciones del ejercicio">${icon('more', 18)}</button>
       </div>
       <table class="sets">
-        <thead><tr><th>Serie</th><th>Anterior</th><th>kg</th><th>Reps</th><th></th></tr></thead>
-        <tbody>${e.sets.map((s, si) => setRow(e, ei, s, si)).join('')}</tbody>
+        <thead><tr><th>Serie</th><th>Anterior</th><th>${unitOf(ex)}</th><th>Reps</th><th></th></tr></thead>
+        <tbody>${e.sets.map((s, si) => setRow(e, ei, s, si, labels[si])).join('')}</tbody>
       </table>
       <button class="add-set" data-act="add-set">+ Añadir serie</button>
       <input class="ex-notes" data-f="notes" value="${esc(e.notes || '')}" placeholder="Añadir nota…">
@@ -169,10 +172,14 @@ export default async function workoutEdit(el, [id]) {
         }
         s.done = true;
         navigator.vibrate?.(20);
-        startRest(restSeconds);
+        if (!s.drop) startRest(restSeconds);
       } else {
         s.done = false;
       }
+      save();
+      render();
+    } else if (act === 'toggle-drop') {
+      e.sets[si].drop = !e.sets[si].drop;
       save();
       render();
     } else if (act === 'add-set') {
@@ -187,6 +194,7 @@ export default async function workoutEdit(el, [id]) {
     } else if (act === 'ex-menu') {
       const exName = exMap.get(e.exerciseId)?.name || 'Ejercicio';
       const choice = await actionSheet(exName, [
+        { label: 'Añadir drop set', value: 'drop' },
         ...(e.sets.length > 1 && isActive ? [{ label: 'Borrar última serie', value: 'pop' }] : []),
         ...(ei > 0 ? [{ label: 'Mover arriba', value: 'up' }] : []),
         ...(ei < w.exercises.length - 1 ? [{ label: 'Mover abajo', value: 'down' }] : []),
@@ -196,6 +204,7 @@ export default async function workoutEdit(el, [id]) {
       if (!choice) return;
       if (choice === 'history') return go(`/exercise/${e.exerciseId}`);
       if (choice === 'pop') e.sets.pop();
+      if (choice === 'drop') e.sets.push({ ...newSet(), drop: true });
       if (choice === 'up') [w.exercises[ei - 1], w.exercises[ei]] = [w.exercises[ei], w.exercises[ei - 1]];
       if (choice === 'down') [w.exercises[ei + 1], w.exercises[ei]] = [w.exercises[ei], w.exercises[ei + 1]];
       if (choice === 'remove') {

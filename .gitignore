@@ -1,3 +1,9 @@
 .DS_Store
 *.log
 node_modules/
+
+# Datos personales: chats exportados de WhatsApp, históricos y copias de seguridad
+Chat de WhatsApp*.txt
+*WhatsApp*.txt
+datos/
+gymlog-*.json

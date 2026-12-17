@@ -4,7 +4,17 @@ export const validSet = (s) => s && s.reps > 0;
 
 export const hasValidSets = (w) => w.exercises.some((e) => e.sets.some(validSet));
 
-export const countSets = (w) => w.exercises.reduce((n, e) => n + e.sets.filter(validSet).length, 0);
+/** Series (los drop sets cuentan como parte de la serie anterior, no como serie nueva). */
+export const countSets = (w) => w.exercises.reduce((n, e) => n + e.sets.filter((s) => validSet(s) && !s.drop).length, 0);
+
+/** Unidad del peso de un ejercicio. */
+export const unitOf = (ex) => (ex?.perSide ? 'kg/lado' : 'kg');
+
+/** Etiquetas de serie: 1, 2, D, 3… (los drop sets no avanzan el número). */
+export function setLabels(sets) {
+  let n = 0;
+  return sets.map((s) => (s.drop ? 'D' : String(++n)));
+}
 
 export const workoutVolume = (w) => w.exercises.reduce(
   (sum, e) => sum + e.sets.filter(validSet).reduce((s, x) => s + (x.weight || 0) * x.reps, 0),

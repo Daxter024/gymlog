@@ -73,16 +73,17 @@ export async function exportAll() {
   };
 }
 
-export async function importAll(data) {
+/** replace=true borra todo antes; replace=false añade/actualiza por id. */
+export async function importAll(data, { replace = true } = {}) {
   if (!data || data.app !== 'gymlog' || !Array.isArray(data.workouts) || !Array.isArray(data.exercises)) {
     throw new Error('El archivo no es una copia de seguridad de GymLog');
   }
   await run(STORES, 'readwrite', (tx) => {
-    for (const name of STORES) tx.objectStore(name).clear();
+    if (replace) for (const name of STORES) tx.objectStore(name).clear();
     for (const ex of data.exercises) tx.objectStore('exercises').put(ex);
     for (const r of data.routines || []) tx.objectStore('routines').put(r);
     for (const w of data.workouts) tx.objectStore('workouts').put(w);
-    for (const m of data.meta || []) tx.objectStore('meta').put(m);
+    if (replace) for (const m of data.meta || []) tx.objectStore('meta').put(m);
     tx.objectStore('meta').put({ key: 'seeded', value: true });
   });
 }
