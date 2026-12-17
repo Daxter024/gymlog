@@ -14,9 +14,11 @@ import routineEdit from './views/routine-edit.js';
 import exercisesView from './views/exercises.js';
 import exerciseDetail from './views/exercise-detail.js';
 import settingsView from './views/settings.js';
+import yearView from './views/year.js';
 
 const routes = [
   [/^\/$/, calendarView, 'cal'],
+  [/^\/year$/, yearView, 'cal'],
   [/^\/workout\/([^/]+)$/, workoutDetail, 'cal'],
   [/^\/workout\/([^/]+)\/edit$/, workoutEdit, 'train'],
   [/^\/train$/, trainView, 'train'],

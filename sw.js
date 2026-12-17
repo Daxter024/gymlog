@@ -28,6 +28,7 @@ const ASSETS = [
   './js/update.js',
   './js/data/exercises.js',
   './js/views/calendar.js',
+  './js/views/year.js',
   './js/views/workout-detail.js',
   './js/views/workout-edit.js',
   './js/views/train.js',

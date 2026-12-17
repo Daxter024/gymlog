@@ -5,6 +5,7 @@ import {
 } from '../utils.js';
 import { isFinished, workoutVolume, durationMin, countSets, chrono } from '../stats.js';
 import { createPastWorkout } from '../workouts.js';
+import { viewSwitch } from './year.js';
 
 export function workoutHref(w) {
   return w.status === 'active' ? `#/workout/${w.id}/edit` : `#/workout/${w.id}`;
@@ -78,6 +79,7 @@ export default async function calendarView(el, _args, params) {
   const isCurrentMonth = y === now.getFullYear() && m === now.getMonth();
 
   el.innerHTML = `
+    ${viewSwitch('month', y, m)}
     <div class="cal-head">
       <h1>${cap(MONTHS[m])} <span class="muted" style="font-weight:600">${y}</span></h1>
       ${isCurrentMonth ? '' : '<button class="btn btn-sm today-btn" data-today>Hoy</button>'}
