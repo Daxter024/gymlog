@@ -539,3 +539,12 @@ tr.done .check-btn { background: var(--success); color: #fff; }
 .cloud-steps { margin: 0 0 14px; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .cloud-steps a { color: var(--accent-2); }
 .cloud-steps code { font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; color: var(--text); }
+
+/* ---------- Peso corporal ---------- */
+.body-card { display: flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; }
+.body-card .grow { flex: 1; min-width: 0; }
+.body-card b { display: block; }
+.body-card small { color: var(--muted); font-size: 13px; }
+.weight-input { position: relative; margin-bottom: 14px; }
+.weight-input .input { font-size: 32px; font-weight: 800; text-align: center; padding-right: 48px; height: 72px; }
+.weight-input span { position: absolute; right: 18px; top: 50%; transform: translateY(-50%); color: var(--muted); font-weight: 700; }

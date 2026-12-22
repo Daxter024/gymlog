@@ -2,8 +2,8 @@
 import { CATALOG, CATALOG_VERSION } from './data/exercises.js';
 
 const DB_NAME = 'gymlog';
-const DB_VERSION = 1;
-export const STORES = ['exercises', 'routines', 'workouts', 'meta'];
+const DB_VERSION = 2;
+export const STORES = ['exercises', 'routines', 'workouts', 'meta', 'body'];
 
 let dbPromise = null;
 
@@ -11,14 +11,19 @@ function open() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
+      req.onupgradeneeded = (e) => {
         const db = req.result;
-        db.createObjectStore('exercises', { keyPath: 'id' });
-        db.createObjectStore('routines', { keyPath: 'id' });
-        const w = db.createObjectStore('workouts', { keyPath: 'id' });
-        w.createIndex('date', 'date');
-        db.createObjectStore('meta', { keyPath: 'key' });
+        if (e.oldVersion < 1) {
+          db.createObjectStore('exercises', { keyPath: 'id' });
+          db.createObjectStore('routines', { keyPath: 'id' });
+          const w = db.createObjectStore('workouts', { keyPath: 'id' });
+          w.createIndex('date', 'date');
+          db.createObjectStore('meta', { keyPath: 'key' });
+        }
+        // v2: peso corporal semanal. Clave = lunes de la semana (YYYY-MM-DD).
+        if (e.oldVersion < 2) db.createObjectStore('body', { keyPath: 'week' });
       };
+      req.onblocked = () => reject(new Error('Cierra la app en otras pestañas y vuelve a abrirla'));
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
@@ -96,7 +101,7 @@ export async function syncCatalog() {
 }
 
 export async function exportAll() {
-  const [exercises, routines, workouts, meta] = await Promise.all(STORES.map(getAll));
+  const [exercises, routines, workouts, meta, body] = await Promise.all(STORES.map(getAll));
   return {
     app: 'gymlog',
     version: 1,
@@ -104,6 +109,7 @@ export async function exportAll() {
     exercises,
     routines,
     workouts,
+    body,
     meta: meta.filter((m) => !isLocalMeta(m.key)), // nunca exporta la clave de GitHub
   };
 }
@@ -120,6 +126,7 @@ export async function importAll(data, { replace = true } = {}) {
     for (const ex of data.exercises) tx.objectStore('exercises').put(ex);
     for (const r of data.routines || []) tx.objectStore('routines').put(r);
     for (const w of data.workouts) tx.objectStore('workouts').put(w);
+    for (const b of data.body || []) tx.objectStore('body').put(b); // copias antiguas no lo tienen
     if (replace) for (const m of data.meta || []) if (!isLocalMeta(m.key)) tx.objectStore('meta').put(m);
   });
   await syncCatalog();

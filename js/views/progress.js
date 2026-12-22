@@ -2,7 +2,7 @@
 import * as db from '../db.js';
 import { MUSCLES } from '../data/exercises.js';
 import { icon } from '../ui.js';
-import { esc, fmtNum } from '../utils.js';
+import { esc, fmtNum, fmtDateShort } from '../utils.js';
 import {
   exerciseHistory, progressOf, trend,
 } from '../stats.js';
@@ -34,7 +34,15 @@ export default async function progressView(el, _args, params) {
   const yp = params.get('y');
   const y = yp && /^\d{4}$/.test(yp) ? +yp : now.getFullYear();
 
-  const [all, exMap] = await Promise.all([db.getAll('workouts'), db.exerciseMap()]);
+  const [all, exMap, body] = await Promise.all([db.getAll('workouts'), db.exerciseMap(), db.getAll('body')]);
+  body.sort((a, b) => a.week.localeCompare(b.week));
+  const lastBody = body[body.length - 1];
+  const bodyCard = `<a class="card body-card" href="#/body">
+      <div class="grow"><b>⚖️ Peso corporal</b>
+        <small>${lastBody ? `${fmtNum(lastBody.weight)} kg · semana del ${fmtDateShort(lastBody.week)}` : 'Apunta tu peso cada lunes'}</small></div>
+      ${body.length > 1 ? sparkline(body.slice(-12).map((b) => b.weight)) : ''}
+      <span class="chev">${icon('right', 18)}</span>
+    </a>`;
   const yearWs = all.filter((w) => w.date.startsWith(`${y}-`));
   const ids = new Set(yearWs.flatMap((w) => w.exercises.map((e) => e.exerciseId)));
 
@@ -63,6 +71,7 @@ export default async function progressView(el, _args, params) {
       <a class="icon-btn" href="#/progress?y=${y - 1}" aria-label="Año anterior">${icon('left')}</a>
       <a class="icon-btn" href="#/progress?y=${y + 1}" aria-label="Año siguiente">${icon('right')}</a>
     </div>
+    ${bodyCard}
     ${items.length ? `
       <div class="card year-total">
         <div><b class="num">${up}</b><span class="num">/${items.length}</span></div>

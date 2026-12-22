@@ -15,7 +15,7 @@ const METRICS = [
 
 let lastMetric = 'bestE1rm';
 
-function chartSvg(points, unit) {
+export function chartSvg(points, unit) {
   const W = 320;
   const H = 170;
   const P = { l: 36, r: 12, t: 14, b: 24 };

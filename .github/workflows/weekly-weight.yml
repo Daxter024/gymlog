@@ -1,0 +1,37 @@
+# Recordatorio del peso de los lunes a las 8:00 (Europe/Madrid) por notificación push.
+# El script decide cuál de los dos crons actúa según el horario de verano/invierno.
+# Secretos: VAPID_PRIVATE_KEY (PEM) y GIST_ID (gist de la copia en la nube). Ver docs/DISENO_TECNICO.md §10.4.
+name: Aviso del peso (lunes)
+
+on:
+  schedule:
+    - cron: '7 6 * * 1'   # 8:07 en horario de verano (UTC+2)
+    - cron: '7 7 * * 1'   # 8:07 en horario de invierno (UTC+1)
+  workflow_dispatch:      # «Run workflow» = enviar una prueba ahora
+
+permissions:
+  contents: read
+  actions: write          # para mantener activo el cron (GitHub lo desactiva tras 60 días sin actividad)
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install --quiet "pywebpush>=2.5,<3"
+      - name: Enviar notificación
+        env:
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          GIST_ID: ${{ secrets.GIST_ID }}
+          GIST_OWNER: ${{ github.repository_owner }}
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: python .github/scripts/weekly_weight.py
+      - name: Mantener activo el cron
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable weekly-weight.yml -R "${{ github.repository }}" || true

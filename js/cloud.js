@@ -140,6 +140,26 @@ export async function restore(replace) {
   return data.workouts?.length ?? 0;
 }
 
+export const PUSH_FILE = 'push-subscriptions.json';
+
+/** Lee y reescribe la lista de suscripciones push del gist (una por móvil, por endpoint). */
+async function editPushList(fn) {
+  let gistId = await db.getMeta(K.gist);
+  if (!gistId) { await backupNow({ force: true }); gistId = await db.getMeta(K.gist); }
+  const g = await gh(`/gists/${gistId}`);
+  const f = g.files?.[PUSH_FILE];
+  let list = [];
+  try { list = f ? JSON.parse(f.truncated ? await (await fetch(f.raw_url, { cache: 'no-store' })).text() : f.content) : []; } catch { list = []; }
+  const next = fn(Array.isArray(list) ? list : []);
+  await gh(`/gists/${gistId}`, { method: 'PATCH', body: { files: { [PUSH_FILE]: { content: JSON.stringify(next, null, 1) } } } });
+}
+
+export const savePushSubscription = (sub, replaceEndpoint = null) => editPushList((list) => [
+  ...list.filter((x) => x.endpoint !== sub.endpoint && x.endpoint !== replaceEndpoint),
+  { ...sub, addedAt: new Date().toISOString(), ua: navigator.userAgent.slice(0, 120) },
+]);
+export const removePushSubscription = (endpoint) => editPushList((list) => list.filter((x) => x.endpoint !== endpoint));
+
 let running = null;
 let again = false;
 

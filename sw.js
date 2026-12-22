@@ -27,6 +27,8 @@ const ASSETS = [
   './js/picker.js',
   './js/update.js',
   './js/cloud.js',
+  './js/push.js',
+  './js/body.js',
   './js/data/exercises.js',
   './js/views/calendar.js',
   './js/views/year.js',
@@ -39,6 +41,7 @@ const ASSETS = [
   './js/views/exercises.js',
   './js/views/exercise-detail.js',
   './js/views/settings.js',
+  './js/views/body.js',
 ];
 
 self.addEventListener('install', (e) => {
@@ -90,5 +93,30 @@ self.addEventListener('fetch', (e) => {
     const res = await fetch(req);
     if (res.ok) cache.put(req, res.clone());
     return res;
+  })());
+});
+
+// ---- Notificaciones push (recordatorio del peso de los lunes, ver js/push.js) ----
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data?.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Peso del lunes', {
+    body: d.body || 'Apunta tu peso de esta semana',
+    icon: 'icons/icon-192.png',
+    badge: 'icons/icon-192.png',
+    tag: d.tag || 'body-weight',
+    renotify: true,
+    data: { url: d.url || '#/body?add=1' },
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || '#/body?add=1', self.registration.scope).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const w = wins.find((c) => c.url.startsWith(self.registration.scope));
+    if (w) { await w.focus(); return w.navigate(url).catch(() => w.postMessage({ type: 'OPEN', url })); }
+    return self.clients.openWindow(url);
   })());
 });

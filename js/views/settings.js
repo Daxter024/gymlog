@@ -97,7 +97,8 @@ export default async function settingsView(el) {
     refresh();
   });
   el.querySelector('[data-cloud-off]')?.addEventListener('click', async () => {
-    if (!(await confirmSheet('Este móvil dejará de copiar en GitHub. La copia que ya está en la nube no se borra.', { ok: 'Desconectar' }))) return;
+    if (!(await confirmSheet('Este móvil dejará de copiar en GitHub y de recibir el aviso del lunes. La copia que ya está en la nube no se borra.', { ok: 'Desconectar' }))) return;
+    await import('../push.js').then((p) => p.disable()).catch(() => {}); // deja de recibir el aviso del lunes
     await cloud.disconnect();
     toast('Desconectado');
     refresh();

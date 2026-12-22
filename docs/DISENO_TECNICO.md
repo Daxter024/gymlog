@@ -1,7 +1,7 @@
 # GymLog · Diseño técnico
 
 > Guía para quien vaya a modificar la app: dónde está cada funcionalidad, cómo se relacionan las piezas y qué reglas no hay que romper.
-> Versión del documento: 22/12/2026 (copia en la nube con GitHub). Si cambias la arquitectura, actualiza este archivo en el mismo commit.
+> Versión del documento: 22/12/2026 (peso corporal semanal y aviso de los lunes). Si cambias la arquitectura, actualiza este archivo en el mismo commit.
 
 ---
 
@@ -37,6 +37,8 @@ app_gym/
 │   ├── rest.js              Temporizador de descanso global (barra flotante)
 │   ├── update.js            Registro del SW y aviso «Nueva versión disponible»
 │   ├── cloud.js             Copia automática en un gist secreto de GitHub (§11.1)
+│   ├── body.js              Peso corporal semanal: lógica y hoja «Peso de esta semana» (§7.1)
+│   ├── push.js              Notificación de los lunes con Web Push (§10.4)
 │   ├── ui.js                Iconos SVG, hojas inferiores (sheet), confirmaciones, toasts
 │   ├── utils.js             Fechas, formatos numéricos, escape HTML, ids, navegación
 │   ├── data/exercises.js    Catálogo: músculos, zonas, tipos de variante y ejercicios (ver §12)
@@ -45,6 +47,7 @@ app_gym/
 │   ├── ESTUDIO_REQUISITOS.md  Requisitos y alcance (la sección 1.1 es el alcance vigente)
 │   └── DISENO_TECNICO.md      Este documento
 ├── .github/workflows/pages.yml  Despliegue a GitHub Pages
+├── .github/workflows/weekly-weight.yml + .github/scripts/weekly_weight.py  Aviso push de los lunes (§10.4)
 └── datos/                   ⚠️ No está en git: importador de WhatsApp y copias personales (ver §11)
 ```
 
@@ -88,7 +91,7 @@ flowchart TD
 |---|---|---|
 | Entrada | `index.html`, `app.js` | Solo enruta y monta. No contiene lógica de negocio. |
 | Pantallas | `js/views/*.js` | Leen datos, pintan HTML y responden a eventos. Cada una es independiente. |
-| Servicios | `workouts.js`, `picker.js`, `rest.js`, `update.js`, `cloud.js` | Operaciones reutilizables con efectos (BD, DOM global, SW). |
+| Servicios | `workouts.js`, `picker.js`, `rest.js`, `update.js`, `cloud.js`, `body.js`, `push.js` | Operaciones reutilizables con efectos (BD, DOM global, SW). |
 | Dominio | `stats.js` | **Funciones puras** sin acceso a BD ni DOM. Se pueden probar de forma aislada. |
 | Datos | `db.js`, `data/exercises.js` | Única puerta a IndexedDB. |
 | Transversal | `ui.js`, `utils.js` | Componentes visuales genéricos y utilidades sin estado. |
@@ -132,6 +135,7 @@ La navegación usa el **hash** (`#/ruta?param=valor`), que funciona en cualquier
 | `#/routines` · `#/routines?new=1` | `routines.js` | Rutinas |
 | `#/routine/:id` | `routine-edit.js` | Rutinas |
 | `#/progress?y=2026` | `progress.js` | Progreso |
+| `#/body` · `#/body?add=1` | `body.js` (peso corporal; `add=1` abre la hoja, lo usa la notificación) | Progreso |
 | `#/exercises` | `exercises.js` | Progreso |
 | `#/exercise/:id` | `exercise-detail.js` | Progreso |
 | `#/settings` | `settings.js` | Ajustes |
@@ -168,7 +172,7 @@ Reglas al escribir una vista:
 
 ### 5.1 IndexedDB
 
-Base de datos `gymlog`, versión `1` (`DB_VERSION` en `db.js`). Tiene cuatro almacenes:
+Base de datos `gymlog`, versión `2` (`DB_VERSION` en `db.js`). Tiene cinco almacenes (`body` se añadió en la v2; `onupgradeneeded` crea solo lo que falta según `oldVersion`):
 
 | Store | Clave | Contenido |
 |---|---|---|
@@ -176,6 +180,7 @@ Base de datos `gymlog`, versión `1` (`DB_VERSION` en `db.js`). Tiene cuatro alm
 | `routines` | `id` | Plantillas de entrenamiento |
 | `workouts` | `id` (índice `date`) | Entrenamientos, en curso o terminados |
 | `meta` | `key` | Ajustes y estado: `{ key, value }` |
+| `body` | `week` | Peso corporal: `{ week: 'YYYY-MM-DD' (lunes), weight: kg, at: ms }`. Un registro por semana. |
 
 ```mermaid
 erDiagram
@@ -230,6 +235,8 @@ erDiagram
 | `lastBackup` | `YYYY-MM-DD` | Ajustes | Fecha de la última exportación. |
 | `cloudToken` | `string` | `cloud.js` | Clave de GitHub (permiso `gist`). **Secreta**: solo en este dispositivo. |
 | `cloudLogin` · `cloudGistId` | `string` | `cloud.js` | Usuario de GitHub e id del gist de la copia. |
+| `bodySnooze` | `YYYY-MM-DD` | `body.js` | Día en que se cerró la hoja del peso sin guardar: no se vuelve a pedir hasta el día siguiente. |
+| `cloudPushEndpoint` | `string` | `push.js` | Suscripción push de este móvil (para detectar si el navegador la renueva). |
 | `cloudLastSync` · `cloudHash` · `cloudError` | `number` · `string` · `string` | `cloud.js` | Hora y hash de la última subida, y último error (se muestra en Ajustes). |
 
 Las claves `activeId` y `cloud*` son **del dispositivo** (`db.isLocalMeta`): no se exportan y al importar no se sobrescriben. Así la clave de GitHub nunca acaba en un archivo exportado ni en el propio gist.
@@ -261,6 +268,7 @@ Las claves `activeId` y `cloud*` son **del dispositivo** (`db.isLocalMeta`): no 
 | `views/progress.js` | Ejercicios repetidos en el año: mini gráfica, tendencia, % de cambio, mejor serie al inicio y ahora, filtro por músculo y resumen de cuántos suben o bajan. | workouts, exercises | — |
 | `views/exercises.js` | Catálogo completo con búsqueda y filtro. Crear ejercicio. | exercises, workouts | crea ejercicio |
 | `views/exercise-detail.js` | Estadísticas del ejercicio, gráfica con 4 métricas y tendencia, e historial. El historial muestra la variante de cada día. Menú para cambiar peso por lado o total, renombrar, cambiar músculo y zona, y elegir el tipo de variante; eliminar, solo en los ejercicios propios que no se usan. | exercises, workouts, routines | exercises |
+| `views/body.js` | Peso corporal: actual, cambio desde el inicio, gráfica con tendencia (`chartSvg`), historial semanal (editar o borrar) y activar o probar la notificación. En Progreso hay una tarjeta que lleva aquí. | body, meta | body, meta |
 | `views/settings.js` | Descanso, copia en la nube (conectar, copiar ahora, recuperar, desconectar), exportar, importar (añadir o reemplazar), proteger almacenamiento y versión instalada. | meta, workouts | meta, todo al importar |
 
 ### 6.1 Flujos de navegación principales
@@ -296,6 +304,11 @@ stateDiagram-v2
     Terminado --> Terminado: editar (poda al salir)
     Terminado --> [*]: Eliminar
 ```
+
+### 7.1 Peso corporal semanal (`body.js`)
+- Un registro por semana con clave el **lunes** (`mondayOf`). Si se apunta un martes, cuenta para la semana de ese lunes.
+- **Cuándo se pide** (`needsPrompt`): desde `BODY_START` (lunes 4/1/2027), si la semana actual no tiene peso, ya es lunes a partir de las 8:00 (o cualquier día posterior de la semana) y no se ha pospuesto hoy (`bodySnooze`). `app.js` llama a `maybePrompt()` al abrir la app y al volver a ella, salvo en el editor de entrenamiento y en la propia pantalla de peso.
+- La notificación push (§10.4) abre `#/body?add=1`.
 
 **Guardado automático en el editor** (`workout-edit.js`):
 1. Cada cambio modifica el objeto `w` en memoria y llama a `save()`, que guarda en IndexedDB tras **300 ms** sin cambios.
@@ -401,13 +414,43 @@ Se lanza con cada push a `main` (y a mano con *workflow_dispatch*). Pasos:
 
 ---
 
+### 10.4 Notificación de los lunes (Web Push sin servidor)
+
+```mermaid
+sequenceDiagram
+    participant App as App (push.js)
+    participant Gist as Gist secreto
+    participant GA as GitHub Action<br/>weekly-weight.yml
+    participant PS as Servicio push<br/>(Google / Apple / Mozilla)
+    participant SW as sw.js
+
+    App->>PS: pushManager.subscribe(VAPID_PUBLIC)
+    App->>Gist: push-subscriptions.json (cloud.savePushSubscription)
+    Note over GA: lunes 6:07 y 7:07 UTC
+    GA->>GA: ¿es el cron de las 8:07 en Madrid? ¿≥ 4/1/2027?
+    GA->>Gist: lee gymlog-backup.json: ¿ya hay peso esta semana?
+    GA->>Gist: lee push-subscriptions.json
+    GA->>PS: webpush firmado con VAPID_PRIVATE_KEY
+    PS->>SW: evento push
+    SW->>SW: showNotification → al tocar abre #/body?add=1
+```
+
+- **Requisito**: tener conectada la copia en la nube, porque la suscripción viaja por el gist. Sin ella, la app solo pide el peso al abrirla.
+- **Claves VAPID**: la pública está en `push.js` (`VAPID_PUBLIC`). La privada **solo** está en el secreto del repositorio `VAPID_PRIVATE_KEY` (PEM). Si se cambian, hay que poner la nueva pública en `push.js` y volver a activar el aviso en cada móvil.
+- **Secretos del repositorio**: `VAPID_PRIVATE_KEY` y `GIST_ID` (id del gist de la copia en la nube).
+- **Hora**: GitHub programa en UTC. Hay dos crons y el script deja actuar solo el que cae a las 8:07 en Madrid según sea verano o invierno. GitHub puede retrasar los crons unos minutos (a veces más), por eso es «a partir de las 8:00».
+- **Probar**: Actions → «Aviso del peso (lunes)» → *Run workflow* envía una prueba sin comprobar fecha, hora ni si ya hay peso. En la app, «Probar ahora» solo muestra una notificación local (no pasa por GitHub).
+- **Fallos**: si no llega a ningún móvil, el job falla y GitHub manda un correo. Una suscripción caducada (404/410) se arregla volviendo a pulsar «Activar notificaciones».
+- **Cron activo**: GitHub desactiva los crons de repos sin actividad en 60 días; el último paso del job (`gh workflow enable`) lo evita.
+- **iPhone**: Web Push solo funciona con la app instalada en la pantalla de inicio e iOS 16.4 o superior.
+
 ## 11. Copias de seguridad e importación
 
 **Formato** (`db.exportAll`):
 
 ```json
 { "app": "gymlog", "version": 1, "exportedAt": "…",
-  "exercises": [...], "routines": [...], "workouts": [...], "meta": [...] }
+  "exercises": [...], "routines": [...], "workouts": [...], "body": [...], "meta": [...] }
 ```
 
 - Al exportar se excluye `activeId`. En el móvil se usa el menú de compartir; si no está disponible, se descarga el archivo.
@@ -533,7 +576,8 @@ No hay tests automáticos. El procedimiento que se ha usado es este:
 |---|---|
 | Copia, no sincronización | La copia en GitHub es de un solo sentido (móvil → nube). Si usas dos móviles a la vez, el último que sube sobrescribe; para pasar datos de uno a otro usa «Recuperar → Añadir a mis datos». Sin GitHub conectado, si se borran los datos del navegador se pierde lo no exportado. |
 | Sin tests automáticos | `stats.js` es puro y sería lo primero que conviene cubrir. |
-| Descanso | Solo avisa con la app abierta: no hay notificaciones push. |
+| Descanso | Solo avisa con la app abierta (la única notificación push es la del peso de los lunes). |
+| Aviso del lunes | Depende de GitHub Actions (puntualidad de los crons) y de tener la copia en la nube conectada. |
 | Variantes y progreso | El progreso y los récords mezclan todas las variantes de un ejercicio (30° y 45° cuentan juntos). La columna «Anterior» sí distingue la variante. |
 | Recargas completas | Renombrar o cambiar ajustes de un ejercicio hace `location.reload()` en lugar de repintar la vista. |
 | 1RM con peso por lado | Se calcula con el número por lado: sirve para el progreso, pero no es el 1RM total real. |

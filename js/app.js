@@ -17,6 +17,9 @@ import exerciseDetail from './views/exercise-detail.js';
 import settingsView from './views/settings.js';
 import yearView from './views/year.js';
 import progressView from './views/progress.js';
+import bodyView from './views/body.js';
+import { maybePrompt } from './body.js';
+import { refresh as refreshPush } from './push.js';
 
 const routes = [
   [/^\/$/, calendarView, 'cal'],
@@ -27,6 +30,7 @@ const routes = [
   [/^\/routines$/, routinesView, 'routines'],
   [/^\/routine\/([^/]+)$/, routineEdit, 'routines'],
   [/^\/progress$/, progressView, 'progress'],
+  [/^\/body$/, bodyView, 'progress'],
   [/^\/exercises$/, exercisesView, 'progress'],
   [/^\/exercise\/([^/]+)$/, exerciseDetail, 'progress'],
   [/^\/settings$/, settingsView, 'settings'],
@@ -127,6 +131,14 @@ async function boot() {
   window.addEventListener('hashchange', render);
   await render();
   initCloud();
+  refreshPush();
+
+  // Peso del lunes: se pide al abrir la app y al volver a ella (desde 2027, lunes ≥ 8:00, si falta).
+  const askWeight = () => { if (!location.hash.startsWith('#/body') && !location.hash.includes('/edit')) maybePrompt(); };
+  setTimeout(askWeight, 800);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(askWeight, 800); });
+  // Notificación tocada con la app abierta (si el SW no pudo navegar).
+  navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'OPEN') location.href = e.data.url; });
 
   // Antes de recargar por una actualización, guardar lo pendiente de la pantalla actual.
   initUpdates(async () => {
