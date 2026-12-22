@@ -8,6 +8,7 @@ App personal para registrar entrenamientos de gimnasio. Es una web instalable en
 - **Entrenar**: entrenamiento vacío o desde una rutina, con columna «Anterior», cronómetro, descanso automático al completar una serie y guardado continuo.
 - **Detalle**: duración, volumen, series y récords personales (🏆 PR según el 1RM estimado). Se puede editar, repetir y eliminar.
 - **Rutinas**: plantillas con ejercicios y número de series. Los ejercicios se eligen por músculo → zona (p. ej. Pecho → Pectoral superior) → variante (p. ej. inclinación del banco). La rutina de la semana pasada sale primera en Entrenar con la etiqueta «SEMANA PASADA».
+- **Copia en la nube** (opcional): en Ajustes → «Conectar con GitHub», con una clave con permiso `gist`. Los datos se copian solos en un gist secreto de tu cuenta y se recuperan en otro móvil con la misma clave.
 - **Progreso**: ejercicios repetidos en el año con su evolución del 1RM estimado de la mejor serie (peso y repeticiones, sin drop sets), una minigráfica con tendencia y el % de cambio (media de las 3 primeras sesiones frente a las 3 últimas). Se puede filtrar por músculo.
 - **Ejercicios** (desde Progreso): unos 50 precargados, más los propios. Cada uno tiene historial y gráfica (1RM estimado, peso máximo, volumen y repeticiones).
 - **Ajustes**: tiempo de descanso, y exportar o importar una copia en JSON.

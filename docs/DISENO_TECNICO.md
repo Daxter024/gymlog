@@ -1,7 +1,7 @@
 # GymLog · Diseño técnico
 
 > Guía para quien vaya a modificar la app: dónde está cada funcionalidad, cómo se relacionan las piezas y qué reglas no hay que romper.
-> Versión del documento: 22/12/2026 (catálogo con zonas y variantes). Si cambias la arquitectura, actualiza este archivo en el mismo commit.
+> Versión del documento: 22/12/2026 (copia en la nube con GitHub). Si cambias la arquitectura, actualiza este archivo en el mismo commit.
 
 ---
 
@@ -13,7 +13,7 @@ GymLog es una **PWA personal** para registrar entrenamientos de gimnasio. Sus pr
 |---|---|
 | **Sin compilación ni dependencias** | HTML, CSS y JavaScript con módulos ES nativos (`import`/`export`). No hay `package.json`, ni bundler, ni framework. Lo que hay en el repo es exactamente lo que se sirve. |
 | **Offline-first** | Un service worker (`sw.js`) guarda en caché todos los archivos. La app funciona sin conexión. |
-| **Datos solo en el dispositivo** | Todo vive en **IndexedDB** del navegador. No hay servidor ni cuentas. La copia de seguridad es un JSON que se exporta e importa. |
+| **Datos en el dispositivo** | Todo vive en **IndexedDB** del navegador. No hay servidor propio ni cuentas. Copia de seguridad: un JSON que se exporta e importa y, si se conecta GitHub, una copia automática en un gist secreto (§11.1). |
 | **Monousuario y en español** | Sin login ni i18n. Los textos están escritos directamente en las vistas. |
 | **Renderizado con plantillas** | Cada pantalla genera su HTML con *template strings* y engancha los eventos con delegación. No hay DOM virtual. |
 
@@ -36,6 +36,7 @@ app_gym/
 │   ├── picker.js            Selector músculo → zona → variante, hoja de variante y «Nuevo ejercicio»
 │   ├── rest.js              Temporizador de descanso global (barra flotante)
 │   ├── update.js            Registro del SW y aviso «Nueva versión disponible»
+│   ├── cloud.js             Copia automática en un gist secreto de GitHub (§11.1)
 │   ├── ui.js                Iconos SVG, hojas inferiores (sheet), confirmaciones, toasts
 │   ├── utils.js             Fechas, formatos numéricos, escape HTML, ids, navegación
 │   ├── data/exercises.js    Catálogo: músculos, zonas, tipos de variante y ejercicios (ver §12)
@@ -61,6 +62,9 @@ flowchart TD
     APP --> VIEWS[views/*.js<br/>pantallas]
     APP --> UPD[update.js]
     APP --> REST[rest.js]
+    APP --> CLOUD[cloud.js]
+    CLOUD --> DB
+    CLOUD -. HTTPS .-> GH[(api.github.com<br/>gist secreto)]
 
     VIEWS --> WK[workouts.js<br/>ciclo de vida]
     VIEWS --> PICK[picker.js]
@@ -84,7 +88,7 @@ flowchart TD
 |---|---|---|
 | Entrada | `index.html`, `app.js` | Solo enruta y monta. No contiene lógica de negocio. |
 | Pantallas | `js/views/*.js` | Leen datos, pintan HTML y responden a eventos. Cada una es independiente. |
-| Servicios | `workouts.js`, `picker.js`, `rest.js`, `update.js` | Operaciones reutilizables con efectos (BD, DOM global, SW). |
+| Servicios | `workouts.js`, `picker.js`, `rest.js`, `update.js`, `cloud.js` | Operaciones reutilizables con efectos (BD, DOM global, SW). |
 | Dominio | `stats.js` | **Funciones puras** sin acceso a BD ni DOM. Se pueden probar de forma aislada. |
 | Datos | `db.js`, `data/exercises.js` | Única puerta a IndexedDB. |
 | Transversal | `ui.js`, `utils.js` | Componentes visuales genéricos y utilidades sin estado. |
@@ -105,6 +109,7 @@ sequenceDiagram
     A->>D: syncCatalog()  (añade o completa ejercicios del catálogo)
     A->>A: escucha 'hashchange'
     A->>V: render() de la ruta actual
+    A->>A: initCloud()  (copia automática si hay GitHub conectado)
     A->>U: initUpdates(guardar vista actual)
     U->>B: registra sw.js y busca versiones nuevas
 ```
@@ -223,6 +228,11 @@ erDiagram
 | `activeId` | `string` | `workouts.js` | Id del entrenamiento en curso. **Como mucho hay uno.** |
 | `restSeconds` | `number` (90) | Ajustes, editor | Descanso automático. `0` lo desactiva. |
 | `lastBackup` | `YYYY-MM-DD` | Ajustes | Fecha de la última exportación. |
+| `cloudToken` | `string` | `cloud.js` | Clave de GitHub (permiso `gist`). **Secreta**: solo en este dispositivo. |
+| `cloudLogin` · `cloudGistId` | `string` | `cloud.js` | Usuario de GitHub e id del gist de la copia. |
+| `cloudLastSync` · `cloudHash` · `cloudError` | `number` · `string` · `string` | `cloud.js` | Hora y hash de la última subida, y último error (se muestra en Ajustes). |
+
+Las claves `activeId` y `cloud*` son **del dispositivo** (`db.isLocalMeta`): no se exportan y al importar no se sobrescriben. Así la clave de GitHub nunca acaba en un archivo exportado ni en el propio gist.
 
 ### 5.3 Reglas del modelo (invariantes)
 
@@ -251,7 +261,7 @@ erDiagram
 | `views/progress.js` | Ejercicios repetidos en el año: mini gráfica, tendencia, % de cambio, mejor serie al inicio y ahora, filtro por músculo y resumen de cuántos suben o bajan. | workouts, exercises | — |
 | `views/exercises.js` | Catálogo completo con búsqueda y filtro. Crear ejercicio. | exercises, workouts | crea ejercicio |
 | `views/exercise-detail.js` | Estadísticas del ejercicio, gráfica con 4 métricas y tendencia, e historial. El historial muestra la variante de cada día. Menú para cambiar peso por lado o total, renombrar, cambiar músculo y zona, y elegir el tipo de variante; eliminar, solo en los ejercicios propios que no se usan. | exercises, workouts, routines | exercises |
-| `views/settings.js` | Descanso, exportar, importar (añadir o reemplazar), proteger almacenamiento y versión instalada. | meta, workouts | meta, todo al importar |
+| `views/settings.js` | Descanso, copia en la nube (conectar, copiar ahora, recuperar, desconectar), exportar, importar (añadir o reemplazar), proteger almacenamiento y versión instalada. | meta, workouts | meta, todo al importar |
 
 ### 6.1 Flujos de navegación principales
 
@@ -405,6 +415,34 @@ Se lanza con cada push a `main` (y a mano con *workflow_dispatch*). Pasos:
   - **Añadir** (`replace: false`): `put` por id. Lo que tenga el mismo id se sobrescribe y lo demás se conserva. Las `meta` del archivo se ignoran.
   - **Reemplazar** (`replace: true`): vacía los 4 stores y carga el archivo.
 
+### 11.1 Copia automática en GitHub (`cloud.js`)
+
+```mermaid
+sequenceDiagram
+    participant V as Vista (db.put / db.del)
+    participant D as db.js
+    participant C as cloud.js
+    participant G as api.github.com
+
+    V->>D: escribe en exercises / routines / workouts
+    D-->>C: onWrite → schedule(8 s)
+    C->>C: ¿hay token, conexión y ningún entreno en curso?
+    C->>D: exportAll() y hash del contenido
+    C->>C: ¿hash distinto del último subido?
+    C->>G: PATCH /gists/:id  (o POST /gists si no existe)
+    C->>D: cloudHash, cloudLastSync
+```
+
+- **Qué se sube**: el mismo JSON que «Exportar», en el archivo `gymlog-backup.json` de un gist **secreto** (`public: false`) con la descripción «Copia de seguridad de GymLog».
+- **Cuándo**: 8 s después del último cambio, 3 s después de abrir la app, al volver a ella, al recuperar la conexión y al pasar a segundo plano si había algo pendiente. **Durante un entreno en curso no se sube** (sería una subida por serie); se sube al terminarlo. Solo se sube si el hash del contenido ha cambiado.
+- **Conectar** (Ajustes): `probe(token)` valida la clave con `GET /user` (comprueba el permiso `gist` en `X-OAuth-Scopes`) y busca en `GET /gists` uno con `gymlog-backup.json`. Si ya existe (otro móvil), se elige entre juntar, usar solo la nube o sobrescribirla. Después, `connect()` guarda la clave y hace la primera subida.
+- **Recuperar**: `restore(replace)` descarga el gist (si viene `truncated`, lee `raw_url`) y llama a `db.importAll`.
+- **Errores**: se guardan en `cloudError` y se ven en Ajustes. Si el gist se borra en GitHub, la siguiente subida crea otro.
+- **Seguridad**: un gist *secreto* no aparece en tu perfil ni en buscadores, pero lo puede ver **quien tenga su enlace**. La clave solo da acceso a gists (no a repositorios) y se puede revocar en GitHub → Settings → Developer settings → Tokens.
+- El service worker no intercepta peticiones a otros dominios, así que las llamadas a la API nunca se cachean.
+
+### 11.2 Importador de WhatsApp
+
 **Importador de WhatsApp** (`datos/importar_whatsapp.py`, **fuera de git** porque trabaja con datos personales):
 
 ```bash
@@ -493,7 +531,7 @@ No hay tests automáticos. El procedimiento que se ha usado es este:
 
 | Tema | Detalle |
 |---|---|
-| Datos en un solo dispositivo | Si se borran los datos del navegador, se pierde todo lo que no esté exportado. No hay sincronización. |
+| Copia, no sincronización | La copia en GitHub es de un solo sentido (móvil → nube). Si usas dos móviles a la vez, el último que sube sobrescribe; para pasar datos de uno a otro usa «Recuperar → Añadir a mis datos». Sin GitHub conectado, si se borran los datos del navegador se pierde lo no exportado. |
 | Sin tests automáticos | `stats.js` es puro y sería lo primero que conviene cubrir. |
 | Descanso | Solo avisa con la app abierta: no hay notificaciones push. |
 | Variantes y progreso | El progreso y los récords mezclan todas las variantes de un ejercicio (30° y 45° cuentan juntos). La columna «Anterior» sí distingue la variante. |

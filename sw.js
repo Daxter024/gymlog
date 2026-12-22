@@ -26,6 +26,7 @@ const ASSETS = [
   './js/rest.js',
   './js/picker.js',
   './js/update.js',
+  './js/cloud.js',
   './js/data/exercises.js',
   './js/views/calendar.js',
   './js/views/year.js',

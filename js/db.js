@@ -39,10 +39,18 @@ async function run(storeNames, mode, fn) {
   });
 }
 
+// Aviso de cambios en los datos del usuario (no en `meta`): lo usa cloud.js para la copia automática.
+const writeListeners = new Set();
+export const onWrite = (fn) => writeListeners.add(fn);
+const notify = (store) => { if (store !== 'meta') writeListeners.forEach((fn) => fn(store)); };
+
+/** Claves de `meta` que son de este dispositivo: no se exportan ni se pisan al importar. */
+export const isLocalMeta = (key) => key === 'activeId' || key.startsWith('cloud');
+
 export const getAll = (store) => run(store, 'readonly', (tx) => tx.objectStore(store).getAll());
 export const get = (store, id) => run(store, 'readonly', (tx) => tx.objectStore(store).get(id));
-export const put = (store, obj) => run(store, 'readwrite', (tx) => tx.objectStore(store).put(obj));
-export const del = (store, id) => run(store, 'readwrite', (tx) => tx.objectStore(store).delete(id));
+export const put = (store, obj) => run(store, 'readwrite', (tx) => tx.objectStore(store).put(obj)).then((r) => { notify(store); return r; });
+export const del = (store, id) => run(store, 'readwrite', (tx) => tx.objectStore(store).delete(id)).then((r) => { notify(store); return r; });
 
 export async function getMeta(key, fallback = null) {
   const row = await get('meta', key);
@@ -96,7 +104,7 @@ export async function exportAll() {
     exercises,
     routines,
     workouts,
-    meta: meta.filter((m) => m.key !== 'activeId'),
+    meta: meta.filter((m) => !isLocalMeta(m.key)), // nunca exporta la clave de GitHub
   };
 }
 
@@ -105,14 +113,17 @@ export async function importAll(data, { replace = true } = {}) {
   if (!data || data.app !== 'gymlog' || !Array.isArray(data.workouts) || !Array.isArray(data.exercises)) {
     throw new Error('El archivo no es una copia de seguridad de GymLog');
   }
+  const keep = replace ? (await getAll('meta')).filter((m) => m.key.startsWith('cloud')) : [];
   await run(STORES, 'readwrite', (tx) => {
     if (replace) for (const name of STORES) tx.objectStore(name).clear();
+    for (const m of keep) tx.objectStore('meta').put(m);
     for (const ex of data.exercises) tx.objectStore('exercises').put(ex);
     for (const r of data.routines || []) tx.objectStore('routines').put(r);
     for (const w of data.workouts) tx.objectStore('workouts').put(w);
-    if (replace) for (const m of data.meta || []) tx.objectStore('meta').put(m);
+    if (replace) for (const m of data.meta || []) if (!isLocalMeta(m.key)) tx.objectStore('meta').put(m);
   });
   await syncCatalog();
+  notify('workouts');
 }
 
 export async function exerciseMap() {

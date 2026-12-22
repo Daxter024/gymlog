@@ -534,3 +534,8 @@ tr.done .check-btn { background: var(--success); color: #fff; }
 }
 .routine-muscles small { color: var(--muted); font-size: 12px; }
 .routine-card.is-last-week { border: 1px solid var(--gold); }
+
+/* ---------- Copia en la nube ---------- */
+.cloud-steps { margin: 0 0 14px; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.cloud-steps a { color: var(--accent-2); }
+.cloud-steps code { font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; color: var(--text); }

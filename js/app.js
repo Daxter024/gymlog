@@ -3,6 +3,7 @@ import { icon } from './ui.js';
 import { esc, fmtElapsed, go } from './utils.js';
 import { initRest } from './rest.js';
 import { initUpdates } from './update.js';
+import { initCloud } from './cloud.js';
 import { getActive } from './workouts.js';
 
 import calendarView from './views/calendar.js';
@@ -125,6 +126,7 @@ async function boot() {
   }
   window.addEventListener('hashchange', render);
   await render();
+  initCloud();
 
   // Antes de recargar por una actualización, guardar lo pendiente de la pantalla actual.
   initUpdates(async () => {
