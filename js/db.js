@@ -1,5 +1,5 @@
 // Pequeño envoltorio sobre IndexedDB. Todos los datos viven en el dispositivo.
-import { SEED_EXERCISES } from './data/exercises.js';
+import { CATALOG, CATALOG_VERSION } from './data/exercises.js';
 
 const DB_NAME = 'gymlog';
 const DB_VERSION = 1;
@@ -51,13 +51,40 @@ export async function getMeta(key, fallback = null) {
 export const setMeta = (key, value) => put('meta', { key, value });
 export const delMeta = (key) => del('meta', key);
 
-export async function seedIfEmpty() {
-  if (await getMeta('seeded')) return;
+/**
+ * Mantiene el catálogo al día sin pisar lo que haya cambiado el usuario. Se ejecuta en cada arranque
+ * y tras importar:
+ *  - añade los ejercicios del catálogo que falten (también a quien ya tenga datos);
+ *  - rellena campos que no existan (zona, variante, peso por lado);
+ *  - si CATALOG_VERSION ha subido, sobrescribe zona y tipo de variante con los del catálogo.
+ * Nunca cambia nombre, músculo ni peso por lado ya definidos, ni toca los ejercicios propios.
+ */
+export async function syncCatalog() {
+  const [current, version] = await Promise.all([getAll('exercises'), getMeta('catalogVersion', 0)]);
+  const byId = new Map(current.map((e) => [e.id, e]));
+  const forceZones = version < CATALOG_VERSION;
+  const changes = [];
+  for (const cat of CATALOG) {
+    const ex = byId.get(cat.id);
+    if (!ex) { changes.push({ ...cat }); continue; }
+    const next = { ...ex };
+    for (const f of ['zone', 'variation', 'perSide', 'muscle']) {
+      if (next[f] === undefined && cat[f] !== undefined) next[f] = cat[f];
+    }
+    if (forceZones) {
+      next.zone = cat.zone;
+      if (cat.variation) next.variation = cat.variation; else delete next.variation;
+    }
+    next.isCustom = false;
+    if (JSON.stringify(next) !== JSON.stringify(ex)) changes.push(next);
+  }
+  if (!changes.length && !forceZones) return 0;
   await run(['exercises', 'meta'], 'readwrite', (tx) => {
     const s = tx.objectStore('exercises');
-    for (const ex of SEED_EXERCISES) s.put(ex);
-    tx.objectStore('meta').put({ key: 'seeded', value: true });
+    for (const ex of changes) s.put(ex);
+    tx.objectStore('meta').put({ key: 'catalogVersion', value: CATALOG_VERSION });
   });
+  return changes.length;
 }
 
 export async function exportAll() {
@@ -84,8 +111,8 @@ export async function importAll(data, { replace = true } = {}) {
     for (const r of data.routines || []) tx.objectStore('routines').put(r);
     for (const w of data.workouts) tx.objectStore('workouts').put(w);
     if (replace) for (const m of data.meta || []) tx.objectStore('meta').put(m);
-    tx.objectStore('meta').put({ key: 'seeded', value: true });
   });
+  await syncCatalog();
 }
 
 export async function exerciseMap() {

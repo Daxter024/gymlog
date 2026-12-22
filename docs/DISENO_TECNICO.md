@@ -1,7 +1,7 @@
 # GymLog · Diseño técnico
 
 > Guía para quien vaya a modificar la app: dónde está cada funcionalidad, cómo se relacionan las piezas y qué reglas no hay que romper.
-> Versión del documento: 22/12/2026 (commit `a07eb8b`). Si cambias la arquitectura, actualiza este archivo en el mismo commit.
+> Versión del documento: 22/12/2026 (catálogo con zonas y variantes). Si cambias la arquitectura, actualiza este archivo en el mismo commit.
 
 ---
 
@@ -30,15 +30,15 @@ app_gym/
 ├── icons/                   Iconos de la app (192, 512, maskable, apple-touch)
 ├── js/
 │   ├── app.js               Arranque, router por hash, barra inferior, aviso de entreno en curso
-│   ├── db.js                Acceso a IndexedDB, semilla de ejercicios, exportar/importar
+│   ├── db.js                Acceso a IndexedDB, sincronización del catálogo, exportar/importar
 │   ├── stats.js             Cálculos puros: series válidas, volumen, 1RM, récords, progreso, tendencia
 │   ├── workouts.js          Ciclo de vida de un entrenamiento (empezar, terminar, borrar, limpiar)
-│   ├── picker.js            Hoja «Añadir ejercicios» y hoja «Nuevo ejercicio»
+│   ├── picker.js            Selector músculo → zona → variante, hoja de variante y «Nuevo ejercicio»
 │   ├── rest.js              Temporizador de descanso global (barra flotante)
 │   ├── update.js            Registro del SW y aviso «Nueva versión disponible»
 │   ├── ui.js                Iconos SVG, hojas inferiores (sheet), confirmaciones, toasts
 │   ├── utils.js             Fechas, formatos numéricos, escape HTML, ids, navegación
-│   ├── data/exercises.js    Catálogo inicial de ejercicios y lista de grupos musculares
+│   ├── data/exercises.js    Catálogo: músculos, zonas, tipos de variante y ejercicios (ver §12)
 │   └── views/               Una pantalla por archivo (ver §6)
 ├── docs/
 │   ├── ESTUDIO_REQUISITOS.md  Requisitos y alcance (la sección 1.1 es el alcance vigente)
@@ -102,7 +102,7 @@ sequenceDiagram
     B->>A: carga módulo
     A->>A: pinta barra inferior (NAV)
     A->>A: initRest()
-    A->>D: seedIfEmpty()  (solo la 1ª vez: catálogo de ejercicios)
+    A->>D: syncCatalog()  (añade o completa ejercicios del catálogo)
     A->>A: escucha 'hashchange'
     A->>V: render() de la ruta actual
     A->>U: initUpdates(guardar vista actual)
@@ -167,7 +167,7 @@ Base de datos `gymlog`, versión `1` (`DB_VERSION` en `db.js`). Tiene cuatro alm
 
 | Store | Clave | Contenido |
 |---|---|---|
-| `exercises` | `id` | Catálogo: semilla + ejercicios propios |
+| `exercises` | `id` | Catálogo de `data/exercises.js` + ejercicios propios |
 | `routines` | `id` | Plantillas de entrenamiento |
 | `workouts` | `id` (índice `date`) | Entrenamientos, en curso o terminados |
 | `meta` | `key` | Ajustes y estado: `{ key, value }` |
@@ -184,13 +184,16 @@ erDiagram
     EXERCISE { string id PK
       string name
       string muscle
+      string zone "p. ej. Pectoral superior"
+      string variation "angle | grip | equip | posture | attachment | null"
       bool isCustom
       bool perSide }
     ROUTINE { string id PK
       string name
       number order }
     ROUTINE_ITEM { string exerciseId FK
-      number sets }
+      number sets
+      string variant "opcional: 30°" }
     WORKOUT { string id PK
       string status "active | done"
       string name
@@ -202,6 +205,7 @@ erDiagram
       string notes
       string source "opcional: whatsapp" }
     WORKOUT_EXERCISE { string exerciseId FK
+      string variant "opcional: 30°"
       string notes }
     SET { number weight "kg o null"
       number reps "o null"
@@ -215,7 +219,7 @@ erDiagram
 
 | Clave | Tipo | Quién la usa | Para qué |
 |---|---|---|---|
-| `seeded` | `true` | `db.seedIfEmpty` | Indica que el catálogo inicial ya se cargó. Solo se carga una vez. |
+| `catalogVersion` | `number` | `db.syncCatalog` | Última `CATALOG_VERSION` aplicada. Si el código trae una mayor, se reescriben zona y tipo de variante de los ejercicios del catálogo. |
 | `activeId` | `string` | `workouts.js` | Id del entrenamiento en curso. **Como mucho hay uno.** |
 | `restSeconds` | `number` (90) | Ajustes, editor | Descanso automático. `0` lo desactiva. |
 | `lastBackup` | `YYYY-MM-DD` | Ajustes | Fecha de la última exportación. |
@@ -228,7 +232,8 @@ erDiagram
 - **Fechas**: `date` es la fecha **local** (`YYYY-MM-DD`) en la que se empezó. El calendario agrupa por este campo, nunca por `startedAt`.
 - **Entrenamiento terminado** (`isFinished`): `status === 'done'` y al menos una serie válida. Es lo que cuenta en el calendario, el año, el progreso y los récords.
 - **Entrenamiento pasado**: se crea con `status: 'done'`, sin horas y sin ejercicios. Si se sale del editor sin datos, se borra solo.
-- **Ids**: `crypto.randomUUID()`. Los ejercicios semilla tienen ids legibles y estables (`press-banca`): **no los cambies**, porque los entrenamientos guardados los referencian. Los ejercicios creados por el usuario llevan el prefijo `c-`. Los entrenamientos importados de WhatsApp usan `wa-YYYY-MM-DD`.
+- **Zona y variante**: el *músculo* agrupa el selector y la *zona* (`exercise.zone`, de `ZONES`) ordena los ejercicios dentro del músculo. Si el ejercicio tiene `variation`, cada entrenamiento y cada rutina guarda la elegida en `variant` (texto libre: «30°», «Supino»…). La variante **no crea un ejercicio nuevo**: el progreso y los récords son del ejercicio, y la variante se muestra como etiqueta. Un cambio de material (Smith o mancuernas) sí es otro ejercicio.
+- **Ids**: `crypto.randomUUID()`. Los ejercicios del catálogo tienen ids legibles y estables (`press-banca`): **no los cambies**, porque los entrenamientos guardados los referencian. Los ejercicios creados por el usuario llevan el prefijo `c-`. Los entrenamientos importados de WhatsApp usan `wa-YYYY-MM-DD`.
 
 ---
 
@@ -239,13 +244,13 @@ erDiagram
 | `views/calendar.js` | Mes con los días entrenados, resumen del mes y lista de entrenamientos. Al tocar un día: 1 entreno → detalle; varios → hoja con lista; día vacío → registrar uno pasado. Se puede deslizar para cambiar de mes. Exporta `workoutCard` y `workoutHref`. | workouts, exercises | crea un entrenamiento pasado |
 | `views/year.js` | 12 meses con los días entrenados y el total «N/365» (o 366). Exporta `viewSwitch` (selector Mes \| Año), que también usa `calendar.js`. | workouts | — |
 | `views/workout-detail.js` | Resumen de un entrenamiento terminado: duración, volumen, series, récords (PR) y drop sets. Repetir o eliminar. Si el entreno está en curso, redirige al editor. | workouts, exercises | borra; crea un activo al repetir |
-| `views/workout-edit.js` | **Editor** del entreno en curso o de uno pasado. Columna «Anterior», check de serie con descanso, drop sets (tocando el número de la serie o desde el menú ⋯), reordenar, notas y terminar o descartar. Guardado automático. | workouts, exercises, meta | workouts, meta |
-| `views/train.js` | Empezar un entrenamiento vacío o desde una rutina. Si ya hay uno en curso, redirige a él. | routines | crea un activo |
+| `views/workout-edit.js` | **Editor** del entreno en curso o de uno pasado. Etiqueta de variante bajo el nombre (al tocarla se cambia). Columna «Anterior», check de serie con descanso, drop sets (tocando el número de la serie o desde el menú ⋯), reordenar, notas y terminar o descartar. Guardado automático. | workouts, exercises, meta | workouts, meta |
+| `views/train.js` | Empezar un entrenamiento vacío o desde una rutina. La rutina de **la semana pasada** (hecha hace 7 días, o 6 u 8) sale primera con la etiqueta «SEMANA PASADA» (`lastWeekRoutine`). Un entreno cuenta como de una rutina si tiene su `routineId` o, en el histórico importado, su mismo nombre. Muestra los músculos de cada rutina y cuándo se hizo por última vez. Si ya hay uno en curso, redirige a él. | routines, workouts, exercises | crea un activo |
 | `views/routines.js` | Lista de rutinas. `?new=1` abre directamente «Nueva rutina». | routines | crea rutina |
-| `views/routine-edit.js` | Nombre, ejercicios, número de series, orden, empezar y eliminar. | routines, exercises | routines |
+| `views/routine-edit.js` | Nombre, ejercicios (con zona y variante), número de series, orden, empezar y eliminar. Una rutina vacía abre el selector al entrar. | routines, exercises | routines |
 | `views/progress.js` | Ejercicios repetidos en el año: mini gráfica, tendencia, % de cambio, mejor serie al inicio y ahora, filtro por músculo y resumen de cuántos suben o bajan. | workouts, exercises | — |
 | `views/exercises.js` | Catálogo completo con búsqueda y filtro. Crear ejercicio. | exercises, workouts | crea ejercicio |
-| `views/exercise-detail.js` | Estadísticas del ejercicio, gráfica con 4 métricas y tendencia, e historial. Menú para cambiar peso por lado o total, renombrar y cambiar el grupo muscular; eliminar, solo en los ejercicios propios que no se usan. | exercises, workouts, routines | exercises |
+| `views/exercise-detail.js` | Estadísticas del ejercicio, gráfica con 4 métricas y tendencia, e historial. El historial muestra la variante de cada día. Menú para cambiar peso por lado o total, renombrar, cambiar músculo y zona, y elegir el tipo de variante; eliminar, solo en los ejercicios propios que no se usan. | exercises, workouts, routines | exercises |
 | `views/settings.js` | Descanso, exportar, importar (añadir o reemplazar), proteger almacenamiento y versión instalada. | meta, workouts | meta, todo al importar |
 
 ### 6.1 Flujos de navegación principales
@@ -290,7 +295,7 @@ stateDiagram-v2
 
 **Repintado**: los cambios de texto (`input`) **no repintan**, para no perder el foco. Las acciones estructurales (añadir serie, check, mover, drop) llaman a `render()`, que repinta la pantalla completa.
 
-**Columna «Anterior»**: `previousSets(all, w, exerciseId)` busca el último entreno terminado **anterior** a `w` que tenga ese ejercicio y lo alinea por índice de serie. Sus valores se usan como *placeholder* y rellenan la serie al marcar el check si está vacía.
+**Columna «Anterior»**: `previousSets(all, w, exerciseId, variant)` busca el último entreno terminado **anterior** a `w` que tenga ese ejercicio (con la **misma variante** si la hay; si no, cualquiera) y lo alinea por índice de serie. Sus valores se usan como *placeholder* y rellenan la serie al marcar el check si está vacía.
 
 ---
 
@@ -307,7 +312,7 @@ Todas son funciones puras: reciben entrenamientos o series y devuelven números.
 | `durationMin(w)` | `durationMin` guardado, o `endedAt − startedAt` |
 | `chrono(a, b)` | Orden por `date` y luego por `startedAt` |
 | `isFinished(w)` | `status === 'done'` y alguna serie válida |
-| `previousSets(all, w, exId)` | Series de la última vez anterior a `w` (columna «Anterior») |
+| `previousSets(all, w, exId, variant)` | Series de la última vez anterior a `w` (columna «Anterior»), prefiriendo la misma variante |
 | `computePRs(all)` | Recorre los entrenos en orden. Por cada ejercicio toma la mejor serie del día (1RM, sin drops); si supera el máximo previo, es récord. **La primera vez que se hace un ejercicio no cuenta como récord.** Devuelve claves `"workoutId:exIndex:setIndex"`. |
 | `exerciseHistory(all, exId)` | Una entrada por entreno: `bestSet`, `bestE1rm`, `maxWeight`, `maxReps` (sin drops) y `volume` (con drops) |
 | `progressOf(hist)` | Métrica: `bestE1rm`, o `maxReps` si el ejercicio es sin peso. **% = media de las k últimas / media de las k primeras − 1**, con k = 3 si hay 6 o más sesiones, y si no ⌊n/2⌋ (mínimo 1). |
@@ -326,7 +331,12 @@ En **Progreso**, «estable» significa un cambio dentro de ±1 % (`STALL` en `pr
 - `confirmSheet`, `actionSheet` y `promptSheet` devuelven una **Promise** con la respuesta, así que se usan con `await`.
 - `toast(mensaje)`: aviso breve arriba.
 
-### 9.2 Componentes globales (fuera de las vistas)
+### 9.2 Selector de ejercicios (`picker.js`)
+- `pickExercises({ title })` abre una hoja a pantalla completa en tres pasos: **músculo** (tarjetas con el número de ejercicios y de elegidos) → **ejercicios agrupados por zona** → **variante** (chips que aparecen bajo cada ejercicio elegido; se preselecciona la última usada). Con la búsqueda se salta a resultados de todos los músculos. Resuelve `[{ exerciseId, variant }]` en el orden elegido.
+- `chooseVariant(ex, actual)` cambia la variante desde el editor o la rutina: resuelve el texto, `null` (sin especificar) o `undefined` (cancelado).
+- `createExerciseSheet(nombre, músculo)` crea un ejercicio propio con músculo, zona, tipo de variante y peso por lado.
+
+### 9.3 Componentes globales (fuera de las vistas)
 | Elemento en `index.html` | Gestionado por | Cuándo aparece |
 |---|---|---|
 | `#nav` | `app.js` (`NAV`) | Siempre: 5 pestañas, la central es «Entrenar» |
@@ -334,9 +344,9 @@ En **Progreso**, «estable» significa un cambio dentro de ±1 % (`STALL` en `pr
 | `#rest-bar` | `rest.js` | Tras marcar una serie (si el descanso no es 0) |
 | `#update-bar` (se crea al vuelo) | `update.js` | Hay una versión nueva esperando |
 
-### 9.3 Estilos (`css/styles.css`)
+### 9.4 Estilos (`css/styles.css`)
 - **Tokens** en `:root`: `--bg`, `--surface`, `--surface-2/3`, `--text`, `--muted`, `--faint`, `--accent` (lila `#7C5CFF`), `--accent-2`, `--success`, `--gold`, `--danger`, radios y alturas. **Para cambiar el aspecto, cambia los tokens**, no los colores sueltos.
-- El archivo está ordenado por secciones comentadas (`/* ---------- Calendario ---------- */`): layout, botones, stats, calendario, editor, listas, nav, hojas, drop sets, selector Mes/Año, vista anual y progreso.
+- El archivo está ordenado por secciones comentadas (`/* ---------- Calendario ---------- */`): layout, botones, stats, calendario, editor, listas, nav, hojas, drop sets, selector Mes/Año, vista anual, progreso y «Músculo → zona → variante» (selector, chips `.vchip`, tarjetas de rutina).
 - Componentes reutilizables: `.card`, `.btn` (`-primary`, `-soft`, `-ghost`, `-danger`, `-sm`, `-block`), `.list` / `.list-item`, `.chips` / `.chip`, `.stats` / `.stat`, `.icon-btn`, `.empty`.
 - Las gráficas (detalle del ejercicio, mini gráficas de Progreso) son **SVG generados a mano**, sin librerías.
 
@@ -403,7 +413,7 @@ python3 datos/importar_whatsapp.py "Chat de WhatsApp con Gym.txt" datos/
 # → datos/revision.md (supuestos aplicados y sesiones deducidas)
 ```
 
-- `EXERCISES`: catálogo con nombre, músculo y si el peso es por lado. Reutiliza los ids de la semilla.
+- `EXERCISES`: catálogo con nombre, músculo y si el peso es por lado. Reutiliza los ids del catálogo (`data/exercises.js`); al importar, `syncCatalog` les añade zona y variante.
 - `MAPPING`: expresiones regulares que convierten lo escrito en el chat en un id de ejercicio. **El orden importa**: van primero las más específicas.
 - `DEDUCED`: sesiones de abril a junio reescritas con nombres; los mensajes originales solo tenían números.
 - `FIXES`: correcciones puntuales de erratas por fecha.
@@ -428,9 +438,31 @@ python3 datos/importar_whatsapp.py "Chat de WhatsApp con Gym.txt" datos/
 **Añadir un ajuste**
 - Lee y escribe con `db.getMeta('clave', porDefecto)` / `db.setMeta('clave', valor)`, pinta el control en `settings.js` y documenta la clave en el §5.2.
 
-**Añadir ejercicios al catálogo inicial**
-- Añádelos en `data/exercises.js` con un id nuevo y estable.
-- ⚠️ `seedIfEmpty` solo se ejecuta una vez (`meta.seeded`), así que **quien ya use la app no los recibirá**. Para que les lleguen, añade una migración: por ejemplo, una clave `seedVersion` en `meta` y un `put` de los ejercicios nuevos si la versión es menor.
+**Añadir ejercicios al catálogo** (`js/data/exercises.js`)
+
+Cada ejercicio es una línea de `rows`:
+
+```js
+// [id, nombre, músculo, zona, { perSide, variation }]
+['press-inclinado-maquina-hammer', 'Press inclinado Hammer', 'Pecho', 'Pectoral superior', { perSide: true, variation: 'angle' }],
+```
+
+| Campo | Reglas |
+|---|---|
+| `id` | Nuevo, en minúsculas y con guiones. **Es para siempre**: los entrenamientos lo referencian. No reutilices ni cambies uno existente. |
+| `nombre` | Lo que se ve en la app. Se puede cambiar después desde la ficha del ejercicio, pero el catálogo no pisa el nombre que ya tenga el usuario. |
+| `músculo` | Uno de `MUSCLES`. |
+| `zona` | Una de `ZONES[músculo]`. Para una zona nueva, añádela en `ZONES` en el orden en que debe salir. Un ejercicio sin zona válida aparece en «Sin zona». |
+| `perSide` | `true` si el peso se apunta por lado (barra, Smith, hack, prensa con discos). |
+| `variation` | Clave de `VARIATIONS` si el ejercicio tiene variantes que no cambian el ejercicio (inclinación del banco, agarre, accesorio…). Omítelo si solo importa el peso, como en el peck deck. |
+
+Qué pasa en los dispositivos que ya usan la app: al abrirla, `db.syncCatalog()` **añade los ejercicios que falten** y **rellena los campos que no tengan** (zona, variante, peso por lado). No toca los ejercicios propios ni cambia nombre, músculo o peso por lado ya guardados.
+
+- **Si solo añades ejercicios**, no hace falta nada más.
+- **Si cambias la zona o el tipo de variante de un ejercicio que ya existía**, sube `CATALOG_VERSION`. Así, la próxima vez que se abra la app, se reescriben esos dos campos en todos los ejercicios del catálogo (los cambios hechos a mano en la zona se pierden).
+- **Para un tipo de variante nuevo** (por ejemplo `cable: { label: 'Altura de la polea', options: ['Alta', 'Media', 'Baja'] }`), añádelo a `VARIATIONS`. El selector, el editor, la rutina y la ficha lo recogen solos.
+- **Si quitas un ejercicio del catálogo**, el que ya existe en los dispositivos se queda, porque puede tener historial. Para ocultarlo haría falta un campo nuevo (`hidden`).
+- Si el importador de WhatsApp debe reconocerlo, añade también su id a `EXERCISES` y una regla a `MAPPING` en `datos/importar_whatsapp.py`.
 
 **Cambiar el esquema de IndexedDB** (nuevo store o índice)
 - Sube `DB_VERSION` en `db.js` y añade la creación en `onupgradeneeded`, comprobando `oldVersion` para no recrear lo que ya existe. Añade el store a `STORES` para que entre en exportar e importar.
@@ -464,7 +496,7 @@ No hay tests automáticos. El procedimiento que se ha usado es este:
 | Datos en un solo dispositivo | Si se borran los datos del navegador, se pierde todo lo que no esté exportado. No hay sincronización. |
 | Sin tests automáticos | `stats.js` es puro y sería lo primero que conviene cubrir. |
 | Descanso | Solo avisa con la app abierta: no hay notificaciones push. |
-| Semilla de ejercicios | No se actualiza para quien ya tiene datos (ver §12). |
+| Variantes y progreso | El progreso y los récords mezclan todas las variantes de un ejercicio (30° y 45° cuentan juntos). La columna «Anterior» sí distingue la variante. |
 | Recargas completas | Renombrar o cambiar ajustes de un ejercicio hace `location.reload()` en lugar de repintar la vista. |
 | 1RM con peso por lado | Se calcula con el número por lado: sirve para el progreso, pero no es el 1RM total real. |
 | Rendimiento | Las vistas cargan todos los entrenamientos (`getAll`) y calculan en memoria. Va sobrado para miles de entrenos; si algún día no, usar el índice `date`. |

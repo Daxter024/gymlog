@@ -3,7 +3,7 @@ import { icon, promptSheet } from '../ui.js';
 import { esc, uid, go } from '../utils.js';
 
 async function createRoutine() {
-  const name = await promptSheet('Nueva rutina', { placeholder: 'Ej.: Torso, Pierna, Push…', ok: 'Crear' });
+  const name = await promptSheet('Nueva rutina', { placeholder: 'Ej.: Pecho, Espalda y bíceps, Pierna…', ok: 'Crear' });
   if (!name) return;
   const all = await db.getAll('routines');
   const r = { id: uid(), name, exercises: [], order: all.length };
@@ -23,7 +23,7 @@ export default async function routinesView(el, _args, params) {
     ${routines.length ? `<div class="list">${routines.map((r) => `
       <a class="list-item" href="#/routine/${r.id}">
         <div class="grow"><b>${esc(r.name)}</b>
-          <small>${r.exercises.length} ejercicio${r.exercises.length === 1 ? '' : 's'} · ${esc(r.exercises.map((e) => exMap.get(e.exerciseId)?.name || '¿?').join(', '))}</small></div>
+          <small>${r.exercises.length} ejercicio${r.exercises.length === 1 ? '' : 's'} · ${esc([...new Set(r.exercises.map((e) => exMap.get(e.exerciseId)?.muscle).filter(Boolean))].join(', ') || 'vacía')}</small></div>
         <span class="chev">${icon('right', 18)}</span>
       </a>`).join('')}</div>`
     : '<div class="empty"><div class="big">📋</div>Crea rutinas para empezar tus entrenamientos con un toque.</div>'}

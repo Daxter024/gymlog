@@ -50,7 +50,8 @@ export default async function workoutDetail(el, [id]) {
     if (!sets.length) return '';
     return `<div class="card detail-ex">
         <h3><a href="#/exercise/${esc(e.exerciseId)}">${esc(ex?.name || 'Ejercicio eliminado')}</a>
-          <div class="muscle">${esc(ex?.muscle || '')}</div></h3>
+          ${e.variant ? `<span class="vchip on static">${esc(e.variant)}</span>` : ''}
+          <div class="muscle">${esc(ex?.zone || ex?.muscle || '')}</div></h3>
         ${sets.map(({ s, si }, n) => `
           <div class="set-line ${s.drop ? 'drop' : ''}">
             <span class="set-idx">${labels[n]}</span>

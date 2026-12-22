@@ -1,5 +1,5 @@
 import * as db from '../db.js';
-import { MUSCLES } from '../data/exercises.js';
+import { MUSCLES, VARIATIONS, zonesOf } from '../data/exercises.js';
 import { icon, actionSheet, promptSheet, confirmSheet, toast, openSheet } from '../ui.js';
 import {
   esc, fmtNum, fmtDateShort, fmtVolume, parseYmd, MONTHS_SHORT, go,
@@ -80,7 +80,7 @@ export default async function exerciseDetail(el, [id]) {
   el.innerHTML = `
     <div class="page-head">
       <button class="icon-btn" data-back aria-label="Volver">${icon('left')}</button>
-      <div style="flex:1;min-width:0"><h1 style="font-size:24px">${esc(ex.name)}</h1><div class="muted small">${esc(ex.muscle)}${ex.perSide ? ' · peso por lado' : ''}${ex.isCustom ? ' · ejercicio propio' : ''}</div></div>
+      <div style="flex:1;min-width:0"><h1 style="font-size:24px">${esc(ex.name)}</h1><div class="muted small">${esc(ex.muscle)}${ex.zone ? ` · ${esc(ex.zone)}` : ''}${ex.perSide ? ' · peso por lado' : ''}${ex.isCustom ? ' · ejercicio propio' : ''}</div></div>
       <button class="icon-btn" data-menu aria-label="Opciones">${icon('more', 20)}</button>
     </div>
     ${hist.length ? `
@@ -99,7 +99,7 @@ export default async function exerciseDetail(el, [id]) {
       ${[...hist].reverse().map((h) => `
         <a class="card card-link" href="#/workout/${h.workout.id}" style="display:block">
           <div style="display:flex;justify-content:space-between;margin-bottom:6px">
-            <b>${fmtDateShort(h.workout.date)}</b><span class="muted small">${esc(h.workout.name || '')}</span></div>
+            <b>${fmtDateShort(h.workout.date)}${[...new Set(h.workout.exercises.filter((e) => e.exerciseId === id && e.variant).map((e) => e.variant))].map((v) => ` <span class="vchip on static">${esc(v)}</span>`).join('')}</b><span class="muted small">${esc(h.workout.name || '')}</span></div>
           <div class="num" style="color:var(--muted);font-size:14px">${h.sets.map((s) => `${s.drop ? '↘' : ''}${s.weight ? `${fmtNum(s.weight)}×${s.reps}` : `${s.reps} reps`}`).join(' · ')}</div>
           ${h.volume ? `<div class="small muted" style="margin-top:4px">Volumen ${fmtVolume(h.volume)} · 1RM ≈ ${fmtNum(h.bestE1rm)} kg</div>` : ''}
         </a>`).join('')}`
@@ -127,7 +127,8 @@ export default async function exerciseDetail(el, [id]) {
     const choice = await actionSheet(ex.name, [
       { label: ex.perSide ? 'Peso total (no por lado)' : 'Apuntar el peso por lado', value: 'side' },
       { label: 'Renombrar', value: 'rename' },
-      { label: 'Cambiar grupo muscular', value: 'muscle' },
+      { label: 'Cambiar músculo y zona', value: 'muscle' },
+      { label: `Variante: ${VARIATIONS[ex.variation]?.label || 'ninguna'}`, value: 'variation' },
       ...(ex.isCustom ? [{ label: 'Eliminar ejercicio', value: 'delete', danger: true }] : []),
     ]);
     if (choice === 'side') {
@@ -139,18 +140,25 @@ export default async function exerciseDetail(el, [id]) {
       const name = await promptSheet('Renombrar ejercicio', { value: ex.name });
       if (name) { ex.name = name; await db.put('exercises', ex); location.reload(); }
     } else if (choice === 'muscle') {
-      openSheet(`<h2>Grupo muscular</h2><div class="list">${MUSCLES.map((m) => `<button class="list-item ${m === ex.muscle ? 'selected' : ''}" data-m="${m}"><div class="grow"><b>${m}</b></div></button>`).join('')}</div>`, {
-        onMount(s, close) {
-          s.addEventListener('click', async (e) => {
-            const b = e.target.closest('[data-m]');
-            if (!b) return;
-            ex.muscle = b.dataset.m;
-            await db.put('exercises', ex);
-            close();
-            location.reload();
-          });
-        },
-      });
+      const muscle = await actionSheet('Músculo', MUSCLES.map((m) => ({ label: m, value: m, primary: m === ex.muscle })));
+      if (!muscle) return;
+      const zones = zonesOf(muscle);
+      const zone = zones.length > 1
+        ? await actionSheet(`Zona de ${muscle.toLowerCase()}`, zones.map((z) => ({ label: z, value: z, primary: z === ex.zone })))
+        : zones[0];
+      if (!zone) return;
+      Object.assign(ex, { muscle, zone });
+      await db.put('exercises', ex);
+      location.reload();
+    } else if (choice === 'variation') {
+      const v = await actionSheet('¿Qué variante se elige en cada entreno?', [
+        { label: 'Ninguna (solo peso)', value: 'none', primary: !ex.variation },
+        ...Object.entries(VARIATIONS).map(([k, d]) => ({ label: `${d.label}: ${d.options.join(', ')}`, value: k, primary: k === ex.variation })),
+      ]);
+      if (!v) return;
+      ex.variation = v === 'none' ? null : v; // null = «ninguna» elegida a mano (syncCatalog no la rellena)
+      await db.put('exercises', ex);
+      location.reload();
     } else if (choice === 'delete') {
       const used = all.some((w) => w.exercises.some((e) => e.exerciseId === ex.id));
       const routines = await db.getAll('routines');

@@ -118,7 +118,7 @@ async function updateBanner(path) {
 async function boot() {
   initRest();
   try {
-    await db.seedIfEmpty();
+    await db.syncCatalog();
   } catch (e) {
     main.innerHTML = `<div class="empty"><div class="big">⚠️</div>No se puede acceder al almacenamiento del navegador.<br><small>${esc(e.message || e)}</small></div>`;
     return;

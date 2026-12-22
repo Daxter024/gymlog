@@ -10,7 +10,8 @@ import {
 import {
   newSet, finishWorkout, deleteWorkout, prune,
 } from '../workouts.js';
-import { pickExercises } from '../picker.js';
+import { pickExercises, chooseVariant } from '../picker.js';
+import { VARIATIONS } from '../data/exercises.js';
 import { startRest, stop as stopRest } from '../rest.js';
 
 export default async function workoutEdit(el, [id]) {
@@ -48,9 +49,10 @@ export default async function workoutEdit(el, [id]) {
 
   // ---- "Anterior" ----
   const prevCache = new Map();
-  const prevFor = (exId) => {
-    if (!prevCache.has(exId)) prevCache.set(exId, previousSets(all, w, exId));
-    return prevCache.get(exId);
+  const prevFor = (exId, variant = null) => {
+    const key = `${exId}|${variant || ''}`;
+    if (!prevCache.has(key)) prevCache.set(key, previousSets(all, w, exId, variant));
+    return prevCache.get(key);
   };
   const prevText = (p) => (p ? (p.weight ? `${fmtNum(p.weight)}×${p.reps}` : `${p.reps} reps`) : '—');
 
@@ -77,7 +79,7 @@ export default async function workoutEdit(el, [id]) {
       </div>`);
 
   const setRow = (e, ei, s, si, label) => {
-    const p = prevFor(e.exerciseId)[si];
+    const p = prevFor(e.exerciseId, e.variant)[si];
     return `<tr data-si="${si}" class="${isActive && s.done ? 'done' : ''}">
       <td class="c-idx ${s.drop ? 'is-drop' : ''}" ${si > 0 ? 'data-act="toggle-drop"' : ''} title="${si > 0 ? 'Tocar para marcar o quitar drop set' : ''}">${label}</td>
       <td class="c-prev">${prevText(p)}</td>
@@ -94,7 +96,9 @@ export default async function workoutEdit(el, [id]) {
     const labels = setLabels(e.sets);
     return `<div class="card ex-card" data-ei="${ei}">
       <div class="ex-top">
-        <div class="ex-name"><a href="#/exercise/${esc(e.exerciseId)}">${esc(ex?.name || 'Ejercicio eliminado')}</a><small>${esc(ex?.muscle || '')}</small></div>
+        <div class="ex-name"><a href="#/exercise/${esc(e.exerciseId)}">${esc(ex?.name || 'Ejercicio eliminado')}</a>
+          <small>${esc(ex?.zone || ex?.muscle || '')}</small>
+          ${VARIATIONS[ex?.variation] ? `<button class="vchip ${e.variant ? 'on' : ''}" data-act="variant">${esc(e.variant || `${VARIATIONS[ex.variation].label}…`)}</button>` : ''}</div>
         <button class="icon-btn" data-act="ex-menu" aria-label="Opciones del ejercicio">${icon('more', 18)}</button>
       </div>
       <table class="sets">
@@ -162,7 +166,7 @@ export default async function workoutEdit(el, [id]) {
     if (act === 'check') {
       const s = e.sets[si];
       if (!s.done) {
-        const p = prevFor(e.exerciseId)[si];
+        const p = prevFor(e.exerciseId, e.variant)[si];
         if (s.weight == null && p?.weight) s.weight = p.weight;
         if (s.reps == null && p?.reps) s.reps = p.reps;
         if (!validSet(s)) {
@@ -214,16 +218,24 @@ export default async function workoutEdit(el, [id]) {
       save();
       render();
     } else if (act === 'add-ex') {
-      const ids = await pickExercises();
-      if (!ids.length) return;
+      const picked = await pickExercises();
+      if (!picked.length) return;
       exMap = await db.exerciseMap();
-      for (const exerciseId of ids) {
-        const n = prevFor(exerciseId).length || 3;
-        w.exercises.push({ exerciseId, notes: '', sets: Array.from({ length: n }, newSet) });
+      for (const { exerciseId, variant } of picked) {
+        const n = prevFor(exerciseId, variant).length || 3;
+        w.exercises.push({
+          exerciseId, ...(variant ? { variant } : {}), notes: '', sets: Array.from({ length: n }, newSet),
+        });
       }
       save();
       render();
-      el.querySelectorAll('.ex-card')[w.exercises.length - ids.length]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.querySelectorAll('.ex-card')[w.exercises.length - picked.length]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (act === 'variant') {
+      const v = await chooseVariant(exMap.get(e.exerciseId), e.variant);
+      if (v === undefined) return;
+      if (v) e.variant = v; else delete e.variant;
+      save();
+      render();
     } else if (act === 'finish') {
       await finish();
     } else if (act === 'done') {

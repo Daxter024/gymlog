@@ -18,7 +18,7 @@ export async function getActive() {
 
 /**
  * Empieza un entrenamiento en curso. Si ya hay uno, lo devuelve sin crear otro.
- * `exercises`: [{exerciseId, sets: número}]
+ * `exercises`: [{exerciseId, sets: número, variant?}]
  */
 export async function startWorkout({ name = 'Entrenamiento', routineId = null, exercises = [] } = {}) {
   const active = await getActive();
@@ -35,6 +35,7 @@ export async function startWorkout({ name = 'Entrenamiento', routineId = null, e
     notes: '',
     exercises: exercises.map((e) => ({
       exerciseId: e.exerciseId,
+      ...(e.variant ? { variant: e.variant } : {}),
       notes: '',
       sets: Array.from({ length: Math.max(1, e.sets || 1) }, newSet),
     })),
@@ -88,5 +89,6 @@ export async function deleteWorkout(w) {
 /** Estructura para repetir un entrenamiento o una rutina. */
 export const structureOf = (w) => w.exercises.map((e) => ({
   exerciseId: e.exerciseId,
+  variant: e.variant || null,
   sets: e.sets.length,
 }));

@@ -48,15 +48,20 @@ function isBefore(a, b) {
 }
 
 /** Series válidas de la última vez que se hizo un ejercicio antes del entrenamiento `w`. */
-export function previousSets(all, w, exerciseId) {
+export function previousSets(all, w, exerciseId, variant = null) {
   let best = null;
+  let bestSame = null;
   for (const o of all) {
     if (o.id === w.id || o.status !== 'done' || !isBefore(o, w)) continue;
-    const entry = o.exercises.find((e) => e.exerciseId === exerciseId && e.sets.some(validSet));
-    if (!entry) continue;
-    if (!best || chrono(best.o, o) < 0) best = { o, sets: entry.sets.filter(validSet) };
+    for (const entry of o.exercises) {
+      if (entry.exerciseId !== exerciseId || !entry.sets.some(validSet)) continue;
+      const cand = { o, sets: entry.sets.filter(validSet) };
+      if (!best || chrono(best.o, o) < 0) best = cand;
+      if (variant && entry.variant === variant && (!bestSame || chrono(bestSame.o, o) < 0)) bestSame = cand;
+    }
   }
-  return best ? best.sets : [];
+  // Con variante (p. ej. «30°») se prefiere la última vez con esa misma variante.
+  return (bestSame || best)?.sets || [];
 }
 
 /**

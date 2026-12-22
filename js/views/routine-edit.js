@@ -1,7 +1,8 @@
 import * as db from '../db.js';
 import { icon, confirmSheet, toast } from '../ui.js';
 import { esc, go } from '../utils.js';
-import { pickExercises } from '../picker.js';
+import { pickExercises, chooseVariant } from '../picker.js';
+import { VARIATIONS } from '../data/exercises.js';
 import { startWorkout } from '../workouts.js';
 
 export default async function routineEdit(el, [id]) {
@@ -31,7 +32,8 @@ export default async function routineEdit(el, [id]) {
       ${r.exercises.length ? `<div class="list">${r.exercises.map((e, i) => `
         <div class="list-item" data-i="${i}">
           <div class="grow"><b>${esc(exMap.get(e.exerciseId)?.name || 'Ejercicio eliminado')}</b>
-            <small>${esc(exMap.get(e.exerciseId)?.muscle || '')}</small></div>
+            <small>${esc([exMap.get(e.exerciseId)?.muscle, exMap.get(e.exerciseId)?.zone].filter(Boolean).join(' · '))}</small>
+            ${VARIATIONS[exMap.get(e.exerciseId)?.variation] ? `<button class="vchip ${e.variant ? 'on' : ''}" data-act="variant">${esc(e.variant || `${VARIATIONS[exMap.get(e.exerciseId).variation].label}…`)}</button>` : ''}</div>
           <div class="stepper">
             <button data-act="minus" aria-label="Menos series">−</button>
             <span>${e.sets} serie${e.sets === 1 ? '' : 's'}</span>
@@ -42,13 +44,15 @@ export default async function routineEdit(el, [id]) {
             <button data-act="remove" aria-label="Quitar">${icon('x', 18)}</button>
           </div>
         </div>`).join('')}</div>`
-    : '<div class="empty">La rutina está vacía.</div>'}
+    : '<div class="empty">La rutina está vacía.<br><small>Elige el músculo y después los ejercicios de cada zona.</small></div>'}
       <button class="btn btn-soft btn-block" data-act="add">${icon('plus', 18)} Añadir ejercicios</button>
       <button class="btn btn-primary btn-block" data-act="start" style="margin-top:10px" ${r.exercises.length ? '' : 'disabled'}>${icon('play', 18)} Empezar entrenamiento</button>
       <button class="btn btn-danger-ghost btn-block" data-act="delete" style="margin-top:20px">${icon('trash', 18)} Eliminar rutina</button>
     `;
   }
   render();
+  // Rutina recién creada: abre directamente el selector (músculo → ejercicio → variante).
+  if (!r.exercises.length) setTimeout(() => el.querySelector('[data-act="add"]')?.click(), 100);
 
   el.addEventListener('input', (e) => {
     if (e.target.dataset.f === 'name') {
@@ -69,10 +73,14 @@ export default async function routineEdit(el, [id]) {
     else if (act === 'up') [r.exercises[i - 1], r.exercises[i]] = [r.exercises[i], r.exercises[i - 1]];
     else if (act === 'remove') r.exercises.splice(i, 1);
     else if (act === 'add') {
-      const ids = await pickExercises();
-      if (!ids.length) return;
+      const picked = await pickExercises({ title: `Añadir a «${r.name}»` });
+      if (!picked.length) return;
       exMap = await db.exerciseMap();
-      ids.forEach((exerciseId) => r.exercises.push({ exerciseId, sets: 3 }));
+      picked.forEach(({ exerciseId, variant }) => r.exercises.push({ exerciseId, sets: 3, ...(variant ? { variant } : {}) }));
+    } else if (act === 'variant') {
+      const v = await chooseVariant(exMap.get(item.exerciseId), item.variant);
+      if (v === undefined) return;
+      if (v) item.variant = v; else delete item.variant;
     } else if (act === 'start') {
       await save(true);
       const { workout, existed } = await startWorkout({ name: r.name, routineId: r.id, exercises: r.exercises });

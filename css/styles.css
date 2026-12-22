@@ -492,3 +492,45 @@ tr.done .check-btn { background: var(--success); color: #fff; }
 .prog-side { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
 .spark { width: 96px; height: 34px; display: block; }
 .pct { font-size: 17px; font-weight: 800; }
+
+/* ---------- Músculo → zona → variante ---------- */
+.picker-head { display: flex; align-items: center; gap: 6px; }
+.picker-head h2 { margin: 0; }
+.muscle-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.muscle-card {
+  position: relative; text-align: left; padding: 14px; border-radius: 14px;
+  background: var(--surface-2); border: 1px solid transparent; color: var(--text); font: inherit;
+}
+.muscle-card b { display: block; font-size: 16px; }
+.muscle-card small { color: var(--muted); font-size: 12px; }
+.muscle-card .badge {
+  position: absolute; top: 10px; right: 10px; min-width: 22px; height: 22px; border-radius: 11px;
+  background: var(--accent); color: #fff; font-style: normal; font-size: 12px; font-weight: 800;
+  display: grid; place-items: center;
+}
+.zone-title {
+  margin: 16px 2px 8px; font-size: 12px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--accent-2);
+}
+.zone-title:first-child { margin-top: 4px; }
+.variant-row { margin: -4px 0 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface-2); }
+.variant-label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.variant-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.vchip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--surface-3); background: transparent; color: var(--muted);
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; vertical-align: middle;
+}
+.vchip.on { background: rgba(124, 92, 255, .18); border-color: var(--accent); color: var(--accent-2); }
+.vchip.static { cursor: default; font-size: 12px; padding: 2px 8px; margin-left: 6px; }
+.ex-name .vchip { margin-top: 6px; }
+.list-item .vchip { margin-top: 6px; }
+.fields-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.routine-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.routine-muscles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 8px; }
+.routine-muscles span {
+  font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  background: var(--surface-2); color: var(--text);
+}
+.routine-muscles small { color: var(--muted); font-size: 12px; }
+.routine-card.is-last-week { border: 1px solid var(--gold); }
