@@ -41,6 +41,7 @@ Los datos están en IndexedDB, en el navegador del dispositivo. Si se borran los
 - `js/views/`: una pantalla por archivo.
 - `sw.js`: caché sin conexión y actualizaciones. **Si añades un archivo, inclúyelo en `ASSETS`** (la Action falla si falta alguno). En local (`__BUILD__`) siempre se sirve lo último de la red.
 - `js/update.js`: aviso de «Nueva versión disponible».
+- `docs/DISENO_TECNICO.md`: **diseño técnico**: arquitectura, modelo de datos, flujos y recetas para modificar la app. Léelo antes de tocar el código.
 - `docs/ESTUDIO_REQUISITOS.md`: estudio de requisitos completo. La sección 1.1 es el alcance actual.
 
 ## Publicar una versión nueva

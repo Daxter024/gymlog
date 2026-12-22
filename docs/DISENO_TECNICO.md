@@ -1,0 +1,471 @@
+# GymLog · Diseño técnico
+
+> Guía para quien vaya a modificar la app: dónde está cada funcionalidad, cómo se relacionan las piezas y qué reglas no hay que romper.
+> Versión del documento: 22/12/2026 (commit `a07eb8b`). Si cambias la arquitectura, actualiza este archivo en el mismo commit.
+
+---
+
+## 1. Visión general
+
+GymLog es una **PWA personal** para registrar entrenamientos de gimnasio. Sus principios:
+
+| Principio | Consecuencia en el código |
+|---|---|
+| **Sin compilación ni dependencias** | HTML, CSS y JavaScript con módulos ES nativos (`import`/`export`). No hay `package.json`, ni bundler, ni framework. Lo que hay en el repo es exactamente lo que se sirve. |
+| **Offline-first** | Un service worker (`sw.js`) guarda en caché todos los archivos. La app funciona sin conexión. |
+| **Datos solo en el dispositivo** | Todo vive en **IndexedDB** del navegador. No hay servidor ni cuentas. La copia de seguridad es un JSON que se exporta e importa. |
+| **Monousuario y en español** | Sin login ni i18n. Los textos están escritos directamente en las vistas. |
+| **Renderizado con plantillas** | Cada pantalla genera su HTML con *template strings* y engancha los eventos con delegación. No hay DOM virtual. |
+
+---
+
+## 2. Estructura de archivos
+
+```
+app_gym/
+├── index.html               Esqueleto: <main>, barra de navegación, avisos flotantes; carga js/app.js
+├── manifest.webmanifest     Manifiesto PWA (nombre, iconos, colores, modo standalone)
+├── sw.js                    Service worker: caché offline + versión para el aviso de actualización
+├── css/styles.css           Todos los estilos (tokens de color, componentes, pantallas)
+├── icons/                   Iconos de la app (192, 512, maskable, apple-touch)
+├── js/
+│   ├── app.js               Arranque, router por hash, barra inferior, aviso de entreno en curso
+│   ├── db.js                Acceso a IndexedDB, semilla de ejercicios, exportar/importar
+│   ├── stats.js             Cálculos puros: series válidas, volumen, 1RM, récords, progreso, tendencia
+│   ├── workouts.js          Ciclo de vida de un entrenamiento (empezar, terminar, borrar, limpiar)
+│   ├── picker.js            Hoja «Añadir ejercicios» y hoja «Nuevo ejercicio»
+│   ├── rest.js              Temporizador de descanso global (barra flotante)
+│   ├── update.js            Registro del SW y aviso «Nueva versión disponible»
+│   ├── ui.js                Iconos SVG, hojas inferiores (sheet), confirmaciones, toasts
+│   ├── utils.js             Fechas, formatos numéricos, escape HTML, ids, navegación
+│   ├── data/exercises.js    Catálogo inicial de ejercicios y lista de grupos musculares
+│   └── views/               Una pantalla por archivo (ver §6)
+├── docs/
+│   ├── ESTUDIO_REQUISITOS.md  Requisitos y alcance (la sección 1.1 es el alcance vigente)
+│   └── DISENO_TECNICO.md      Este documento
+├── .github/workflows/pages.yml  Despliegue a GitHub Pages
+└── datos/                   ⚠️ No está en git: importador de WhatsApp y copias personales (ver §11)
+```
+
+---
+
+## 3. Arquitectura
+
+### 3.1 Capas y dependencias
+
+Las dependencias van **siempre hacia abajo**: una vista puede usar servicios, cálculos y datos, pero `db.js` y `stats.js` no conocen ninguna vista.
+
+```mermaid
+flowchart TD
+    HTML[index.html] --> APP[app.js<br/>router · nav · banner]
+    APP --> VIEWS[views/*.js<br/>pantallas]
+    APP --> UPD[update.js]
+    APP --> REST[rest.js]
+
+    VIEWS --> WK[workouts.js<br/>ciclo de vida]
+    VIEWS --> PICK[picker.js]
+    VIEWS --> REST
+    VIEWS --> STATS[stats.js<br/>cálculos puros]
+    VIEWS --> DB[db.js]
+    WK --> DB
+    WK --> STATS
+    PICK --> DB
+    DB --> SEED[data/exercises.js]
+    DB --> IDB[(IndexedDB<br/>«gymlog»)]
+
+    UI[ui.js · utils.js<br/>transversales] -.-> VIEWS
+    UI -.-> APP
+
+    SW[sw.js<br/>service worker] -. caché .-> HTML
+    UPD -. registra / mensajes .-> SW
+```
+
+| Capa | Archivos | Regla |
+|---|---|---|
+| Entrada | `index.html`, `app.js` | Solo enruta y monta. No contiene lógica de negocio. |
+| Pantallas | `js/views/*.js` | Leen datos, pintan HTML y responden a eventos. Cada una es independiente. |
+| Servicios | `workouts.js`, `picker.js`, `rest.js`, `update.js` | Operaciones reutilizables con efectos (BD, DOM global, SW). |
+| Dominio | `stats.js` | **Funciones puras** sin acceso a BD ni DOM. Se pueden probar de forma aislada. |
+| Datos | `db.js`, `data/exercises.js` | Única puerta a IndexedDB. |
+| Transversal | `ui.js`, `utils.js` | Componentes visuales genéricos y utilidades sin estado. |
+
+### 3.2 Arranque
+
+```mermaid
+sequenceDiagram
+    participant B as Navegador
+    participant A as app.js
+    participant D as db.js
+    participant V as Vista
+    participant U as update.js
+
+    B->>A: carga módulo
+    A->>A: pinta barra inferior (NAV)
+    A->>A: initRest()
+    A->>D: seedIfEmpty()  (solo la 1ª vez: catálogo de ejercicios)
+    A->>A: escucha 'hashchange'
+    A->>V: render() de la ruta actual
+    A->>U: initUpdates(guardar vista actual)
+    U->>B: registra sw.js y busca versiones nuevas
+```
+
+---
+
+## 4. Router y contrato de las vistas
+
+### 4.1 Rutas (`js/app.js`)
+
+La navegación usa el **hash** (`#/ruta?param=valor`), que funciona en cualquier hosting estático. La tabla `routes` asocia una expresión regular con su vista y con la pestaña que se ilumina:
+
+| Ruta | Vista | Pestaña |
+|---|---|---|
+| `#/` · `#/?m=2026-12` | `calendar.js` (mes) | Calendario |
+| `#/year?y=2026` | `year.js` (año) | Calendario |
+| `#/workout/:id` | `workout-detail.js` | Calendario |
+| `#/workout/:id/edit` | `workout-edit.js` | Entrenar |
+| `#/train` | `train.js` | Entrenar |
+| `#/routines` · `#/routines?new=1` | `routines.js` | Rutinas |
+| `#/routine/:id` | `routine-edit.js` | Rutinas |
+| `#/progress?y=2026` | `progress.js` | Progreso |
+| `#/exercises` | `exercises.js` | Progreso |
+| `#/exercise/:id` | `exercise-detail.js` | Progreso |
+| `#/settings` | `settings.js` | Ajustes |
+
+### 4.2 Contrato de una vista
+
+```js
+export default async function miVista(el, args, params) {
+  // el:     <div> vacío y todavía fuera del documento; pinta aquí
+  // args:   grupos capturados por la regex de la ruta (p. ej. [id])
+  // params: URLSearchParams de la query del hash
+  // ...
+  return async () => { /* limpieza opcional al salir */ };
+}
+```
+
+Cómo lo usa `render()` en `app.js`:
+
+1. Incrementa un **token**: si mientras se carga una vista el usuario navega a otra, el resultado viejo se descarta.
+2. **Espera (`await`) la limpieza de la vista anterior** antes de cargar la nueva. Es crítico: el editor guarda y poda el entrenamiento en su limpieza, y la vista siguiente debe leer ya los datos definitivos.
+3. Llama a la vista con un `<div>` nuevo. Si lanza un error, muestra «Algo ha fallado».
+4. Sustituye el contenido de `<main>`, sube el scroll arriba, ilumina la pestaña y actualiza el aviso de «entrenamiento en curso».
+
+Reglas al escribir una vista:
+- **No toques el DOM fuera de `el`** durante la carga. Las hojas (`openSheet`) sí van al `body`, pero solo en respuesta a eventos.
+- Para redirigir sin dejar historial usa `location.replace('#/...')`. Para navegar con historial usa `go('/ruta')` (`utils.js`).
+- Engancha eventos con **delegación** sobre `el` (`el.addEventListener('click', e => e.target.closest('[data-act]'))`). Así sobreviven a los repintados internos.
+- Si la vista tiene temporizadores (`setInterval`) o escucha eventos globales, límpialos en la función devuelta.
+- El estado que debe sobrevivir entre visitas dentro de la misma sesión (filtro de músculo, métrica elegida) se guarda en variables del módulo (`let lastMuscle`).
+
+---
+
+## 5. Modelo de datos
+
+### 5.1 IndexedDB
+
+Base de datos `gymlog`, versión `1` (`DB_VERSION` en `db.js`). Tiene cuatro almacenes:
+
+| Store | Clave | Contenido |
+|---|---|---|
+| `exercises` | `id` | Catálogo: semilla + ejercicios propios |
+| `routines` | `id` | Plantillas de entrenamiento |
+| `workouts` | `id` (índice `date`) | Entrenamientos, en curso o terminados |
+| `meta` | `key` | Ajustes y estado: `{ key, value }` |
+
+```mermaid
+erDiagram
+    EXERCISE ||--o{ ROUTINE_ITEM : "aparece en"
+    EXERCISE ||--o{ WORKOUT_EXERCISE : "se hace en"
+    ROUTINE ||--|{ ROUTINE_ITEM : contiene
+    ROUTINE |o--o{ WORKOUT : "origen (routineId)"
+    WORKOUT ||--|{ WORKOUT_EXERCISE : contiene
+    WORKOUT_EXERCISE ||--|{ SET : contiene
+
+    EXERCISE { string id PK
+      string name
+      string muscle
+      bool isCustom
+      bool perSide }
+    ROUTINE { string id PK
+      string name
+      number order }
+    ROUTINE_ITEM { string exerciseId FK
+      number sets }
+    WORKOUT { string id PK
+      string status "active | done"
+      string name
+      string date "YYYY-MM-DD local"
+      number startedAt "ms o null"
+      number endedAt "ms o null"
+      number durationMin "o null"
+      string routineId "o null"
+      string notes
+      string source "opcional: whatsapp" }
+    WORKOUT_EXERCISE { string exerciseId FK
+      string notes }
+    SET { number weight "kg o null"
+      number reps "o null"
+      bool done
+      bool drop "opcional" }
+```
+
+`ROUTINE_ITEM`, `WORKOUT_EXERCISE` y `SET` **no son stores propios**: van anidados como arrays dentro de `routine.exercises`, `workout.exercises` y `exercise.sets`. Un entrenamiento se lee y se escribe entero con `db.put('workouts', w)`.
+
+### 5.2 Claves de `meta`
+
+| Clave | Tipo | Quién la usa | Para qué |
+|---|---|---|---|
+| `seeded` | `true` | `db.seedIfEmpty` | Indica que el catálogo inicial ya se cargó. Solo se carga una vez. |
+| `activeId` | `string` | `workouts.js` | Id del entrenamiento en curso. **Como mucho hay uno.** |
+| `restSeconds` | `number` (90) | Ajustes, editor | Descanso automático. `0` lo desactiva. |
+| `lastBackup` | `YYYY-MM-DD` | Ajustes | Fecha de la última exportación. |
+
+### 5.3 Reglas del modelo (invariantes)
+
+- **Serie válida**: `reps > 0` (`stats.validSet`). Las series vacías se ignoran en todos los cálculos y se eliminan al terminar (`workouts.prune`).
+- **Drop set**: una serie con `drop: true` pertenece a la serie normal anterior. Suma volumen, pero **no cuenta como serie** (`countSets`), no inicia el descanso y **no entra** en el 1RM, la mejor serie ni los récords.
+- **Peso por lado** (`exercise.perSide`): el número guardado es el peso de **un lado** (barra, Smith, hack, prensa). Solo cambia la unidad que se muestra (`unitOf` → «kg/lado»). Los porcentajes de progreso siguen siendo válidos porque se comparan siempre en la misma unidad.
+- **Fechas**: `date` es la fecha **local** (`YYYY-MM-DD`) en la que se empezó. El calendario agrupa por este campo, nunca por `startedAt`.
+- **Entrenamiento terminado** (`isFinished`): `status === 'done'` y al menos una serie válida. Es lo que cuenta en el calendario, el año, el progreso y los récords.
+- **Entrenamiento pasado**: se crea con `status: 'done'`, sin horas y sin ejercicios. Si se sale del editor sin datos, se borra solo.
+- **Ids**: `crypto.randomUUID()`. Los ejercicios semilla tienen ids legibles y estables (`press-banca`): **no los cambies**, porque los entrenamientos guardados los referencian. Los ejercicios creados por el usuario llevan el prefijo `c-`. Los entrenamientos importados de WhatsApp usan `wa-YYYY-MM-DD`.
+
+---
+
+## 6. Pantallas
+
+| Archivo | Qué hace | Lee | Escribe |
+|---|---|---|---|
+| `views/calendar.js` | Mes con los días entrenados, resumen del mes y lista de entrenamientos. Al tocar un día: 1 entreno → detalle; varios → hoja con lista; día vacío → registrar uno pasado. Se puede deslizar para cambiar de mes. Exporta `workoutCard` y `workoutHref`. | workouts, exercises | crea un entrenamiento pasado |
+| `views/year.js` | 12 meses con los días entrenados y el total «N/365» (o 366). Exporta `viewSwitch` (selector Mes \| Año), que también usa `calendar.js`. | workouts | — |
+| `views/workout-detail.js` | Resumen de un entrenamiento terminado: duración, volumen, series, récords (PR) y drop sets. Repetir o eliminar. Si el entreno está en curso, redirige al editor. | workouts, exercises | borra; crea un activo al repetir |
+| `views/workout-edit.js` | **Editor** del entreno en curso o de uno pasado. Columna «Anterior», check de serie con descanso, drop sets (tocando el número de la serie o desde el menú ⋯), reordenar, notas y terminar o descartar. Guardado automático. | workouts, exercises, meta | workouts, meta |
+| `views/train.js` | Empezar un entrenamiento vacío o desde una rutina. Si ya hay uno en curso, redirige a él. | routines | crea un activo |
+| `views/routines.js` | Lista de rutinas. `?new=1` abre directamente «Nueva rutina». | routines | crea rutina |
+| `views/routine-edit.js` | Nombre, ejercicios, número de series, orden, empezar y eliminar. | routines, exercises | routines |
+| `views/progress.js` | Ejercicios repetidos en el año: mini gráfica, tendencia, % de cambio, mejor serie al inicio y ahora, filtro por músculo y resumen de cuántos suben o bajan. | workouts, exercises | — |
+| `views/exercises.js` | Catálogo completo con búsqueda y filtro. Crear ejercicio. | exercises, workouts | crea ejercicio |
+| `views/exercise-detail.js` | Estadísticas del ejercicio, gráfica con 4 métricas y tendencia, e historial. Menú para cambiar peso por lado o total, renombrar y cambiar el grupo muscular; eliminar, solo en los ejercicios propios que no se usan. | exercises, workouts, routines | exercises |
+| `views/settings.js` | Descanso, exportar, importar (añadir o reemplazar), proteger almacenamiento y versión instalada. | meta, workouts | meta, todo al importar |
+
+### 6.1 Flujos de navegación principales
+
+```mermaid
+flowchart LR
+    CAL[Calendario mes] <--> YEAR[Calendario año]
+    CAL -- día con 1 entreno --> DET[Detalle]
+    CAL -- día con varios --> SHEET[Hoja lista] --> DET
+    CAL -- día vacío --> PAST[Editor<br/>entreno pasado]
+    TRAIN[Entrenar] --> EDIT[Editor<br/>en curso]
+    ROUT[Rutina] -- Empezar --> EDIT
+    DET -- Repetir --> EDIT
+    DET -- Editar --> PAST
+    EDIT -- Terminar --> DET
+    PROG[Progreso] --> EXD[Detalle ejercicio]
+    EXD -- historial --> DET
+    BANNER[Aviso «en curso»<br/>en cualquier pantalla] --> EDIT
+```
+
+---
+
+## 7. Ciclo de vida de un entrenamiento (`workouts.js` + editor)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Activo: startWorkout()<br/>(vacío, rutina o repetir)
+    [*] --> PasadoVacio: createPastWorkout(fecha)
+    Activo --> Terminado: finishWorkout()<br/>poda series vacías, calcula duración
+    Activo --> [*]: Descartar / terminar sin series<br/>deleteWorkout()
+    PasadoVacio --> Terminado: se añaden series
+    PasadoVacio --> [*]: salir sin datos<br/>(la limpieza del editor lo borra)
+    Terminado --> Terminado: editar (poda al salir)
+    Terminado --> [*]: Eliminar
+```
+
+**Guardado automático en el editor** (`workout-edit.js`):
+1. Cada cambio modifica el objeto `w` en memoria y llama a `save()`, que guarda en IndexedDB tras **300 ms** sin cambios.
+2. Si la app pasa a segundo plano (`visibilitychange` → `hidden`, por ejemplo al bloquear el móvil), guarda **al instante**.
+3. Al salir de la pantalla, la limpieza hace `flush()`. En los entrenos pasados, además **poda** las series vacías y borra el entreno si se ha quedado sin nada.
+4. Antes de recargar por una actualización, `update.js` ejecuta esa misma limpieza.
+
+**Repintado**: los cambios de texto (`input`) **no repintan**, para no perder el foco. Las acciones estructurales (añadir serie, check, mover, drop) llaman a `render()`, que repinta la pantalla completa.
+
+**Columna «Anterior»**: `previousSets(all, w, exerciseId)` busca el último entreno terminado **anterior** a `w` que tenga ese ejercicio y lo alinea por índice de serie. Sus valores se usan como *placeholder* y rellenan la serie al marcar el check si está vacía.
+
+---
+
+## 8. Cálculos (`stats.js`)
+
+Todas son funciones puras: reciben entrenamientos o series y devuelven números.
+
+| Función | Definición |
+|---|---|
+| `validSet(s)` | `reps > 0` |
+| `countSets(w)` | Series válidas **sin** drop sets |
+| `workoutVolume(w)` | Σ peso × reps de todas las series válidas (incluye drops) |
+| `e1rm(peso, reps)` | **Epley**: `peso × (1 + reps/30)`; con 1 repetición, el propio peso |
+| `durationMin(w)` | `durationMin` guardado, o `endedAt − startedAt` |
+| `chrono(a, b)` | Orden por `date` y luego por `startedAt` |
+| `isFinished(w)` | `status === 'done'` y alguna serie válida |
+| `previousSets(all, w, exId)` | Series de la última vez anterior a `w` (columna «Anterior») |
+| `computePRs(all)` | Recorre los entrenos en orden. Por cada ejercicio toma la mejor serie del día (1RM, sin drops); si supera el máximo previo, es récord. **La primera vez que se hace un ejercicio no cuenta como récord.** Devuelve claves `"workoutId:exIndex:setIndex"`. |
+| `exerciseHistory(all, exId)` | Una entrada por entreno: `bestSet`, `bestE1rm`, `maxWeight`, `maxReps` (sin drops) y `volume` (con drops) |
+| `progressOf(hist)` | Métrica: `bestE1rm`, o `maxReps` si el ejercicio es sin peso. **% = media de las k últimas / media de las k primeras − 1**, con k = 3 si hay 6 o más sesiones, y si no ⌊n/2⌋ (mínimo 1). |
+| `trend(values)` | Recta de mínimos cuadrados; devuelve `f(i)` para dibujar la tendencia |
+| `unitOf(ex)` · `setLabels(sets)` | «kg» o «kg/lado» · etiquetas 1, 2, D, 3… |
+
+En **Progreso**, «estable» significa un cambio dentro de ±1 % (`STALL` en `progress.js`).
+
+---
+
+## 9. Componentes de interfaz
+
+### 9.1 `ui.js`
+- `icon(nombre, tamaño)`: SVG en línea. Para añadir un icono, añade su `path` al objeto `PATHS`.
+- `openSheet(html, { onMount, onClose, full })`: hoja inferior. Se cierra al tocar fuera o al navegar (`hashchange`). Es la base de las demás.
+- `confirmSheet`, `actionSheet` y `promptSheet` devuelven una **Promise** con la respuesta, así que se usan con `await`.
+- `toast(mensaje)`: aviso breve arriba.
+
+### 9.2 Componentes globales (fuera de las vistas)
+| Elemento en `index.html` | Gestionado por | Cuándo aparece |
+|---|---|---|
+| `#nav` | `app.js` (`NAV`) | Siempre: 5 pestañas, la central es «Entrenar» |
+| `#active-banner` | `app.js` (`updateBanner`) | Hay un entreno en curso y no estás en su editor |
+| `#rest-bar` | `rest.js` | Tras marcar una serie (si el descanso no es 0) |
+| `#update-bar` (se crea al vuelo) | `update.js` | Hay una versión nueva esperando |
+
+### 9.3 Estilos (`css/styles.css`)
+- **Tokens** en `:root`: `--bg`, `--surface`, `--surface-2/3`, `--text`, `--muted`, `--faint`, `--accent` (lila `#7C5CFF`), `--accent-2`, `--success`, `--gold`, `--danger`, radios y alturas. **Para cambiar el aspecto, cambia los tokens**, no los colores sueltos.
+- El archivo está ordenado por secciones comentadas (`/* ---------- Calendario ---------- */`): layout, botones, stats, calendario, editor, listas, nav, hojas, drop sets, selector Mes/Año, vista anual y progreso.
+- Componentes reutilizables: `.card`, `.btn` (`-primary`, `-soft`, `-ghost`, `-danger`, `-sm`, `-block`), `.list` / `.list-item`, `.chips` / `.chip`, `.stats` / `.stat`, `.icon-btn`, `.empty`.
+- Las gráficas (detalle del ejercicio, mini gráficas de Progreso) son **SVG generados a mano**, sin librerías.
+
+---
+
+## 10. Offline, actualizaciones y despliegue
+
+### 10.1 Service worker (`sw.js`)
+- `VERSION = '__BUILD__'` en el repo. **La Action la sustituye por el commit** al desplegar.
+- **Modo publicado**: al instalarse precarga `ASSETS` saltándose la caché HTTP (`cache: 'reload'`) y sirve primero desde caché. Cada versión tiene su caché `gymlog-<versión>` y las anteriores se borran al activarse.
+- **Modo desarrollo** (`__BUILD__`, en local): sirve primero de la red, así ves los cambios al recargar.
+- Mensajes: `SKIP_WAITING` (activa la versión que espera) y `VERSION` (devuelve la versión; Ajustes la muestra).
+
+### 10.2 Flujo de actualización
+
+```mermaid
+sequenceDiagram
+    participant Dev as git push
+    participant GH as GitHub Action
+    participant App as App abierta
+    participant SW as SW nuevo
+
+    Dev->>GH: push a main
+    GH->>GH: comprueba ASSETS, pone VERSION=commit, publica en Pages
+    App->>App: al volver a la app o cada hora: reg.update()
+    App->>SW: el navegador detecta sw.js distinto e instala (queda «waiting»)
+    SW-->>App: updatefound → installed
+    App->>App: muestra «Nueva versión disponible»
+    App->>App: usuario pulsa Actualizar → guarda la vista actual
+    App->>SW: postMessage(SKIP_WAITING)
+    SW-->>App: controllerchange → location.reload()
+```
+
+### 10.3 Despliegue (`.github/workflows/pages.yml`)
+Se lanza con cada push a `main` (y a mano con *workflow_dispatch*). Pasos:
+1. Comprueba que **todos** los archivos de `css/`, `js/` e `icons/` están en `ASSETS` de `sw.js`; si falta alguno, falla.
+2. Sustituye `__BUILD__` por el SHA corto del commit.
+3. Copia al sitio solo lo necesario (`index.html`, `manifest`, `sw.js`, `css`, `js`, `icons`). `docs/` y `datos/` no se publican.
+4. Publica en GitHub Pages: `https://daxter024.github.io/gymlog/`.
+
+> Si falla en «deploy-pages» con *No artifacts named "github-pages"*, suele ser un problema puntual de GitHub: vuelve a lanzar el job.
+
+---
+
+## 11. Copias de seguridad e importación
+
+**Formato** (`db.exportAll`):
+
+```json
+{ "app": "gymlog", "version": 1, "exportedAt": "…",
+  "exercises": [...], "routines": [...], "workouts": [...], "meta": [...] }
+```
+
+- Al exportar se excluye `activeId`. En el móvil se usa el menú de compartir; si no está disponible, se descarga el archivo.
+- `db.importAll(data, { replace })`:
+  - **Añadir** (`replace: false`): `put` por id. Lo que tenga el mismo id se sobrescribe y lo demás se conserva. Las `meta` del archivo se ignoran.
+  - **Reemplazar** (`replace: true`): vacía los 4 stores y carga el archivo.
+
+**Importador de WhatsApp** (`datos/importar_whatsapp.py`, **fuera de git** porque trabaja con datos personales):
+
+```bash
+python3 datos/importar_whatsapp.py "Chat de WhatsApp con Gym.txt" datos/
+# → datos/gymlog-historial.json (importar desde Ajustes → «Añadir a mis datos»)
+# → datos/revision.md (supuestos aplicados y sesiones deducidas)
+```
+
+- `EXERCISES`: catálogo con nombre, músculo y si el peso es por lado. Reutiliza los ids de la semilla.
+- `MAPPING`: expresiones regulares que convierten lo escrito en el chat en un id de ejercicio. **El orden importa**: van primero las más específicas.
+- `DEDUCED`: sesiones de abril a junio reescritas con nombres; los mensajes originales solo tenían números.
+- `FIXES`: correcciones puntuales de erratas por fecha.
+- Las reglas de los datos que faltan (repeticiones o peso de la última vez, `a/b` como drop set) están en `parse_line`.
+- Los ids `wa-YYYY-MM-DD` son deterministas: **reimportar sustituye, no duplica**.
+
+---
+
+## 12. Recetas para cambios habituales
+
+**Añadir una pantalla nueva**
+1. Crea `js/views/mi-vista.js` siguiendo el contrato del §4.2.
+2. Impórtala en `app.js` y añade su ruta a `routes` con la pestaña que debe iluminar.
+3. Si necesita pestaña propia, edítala en `NAV`. Son 5 como máximo; más no caben en el móvil.
+4. **Añade el archivo a `ASSETS` en `sw.js`**, o la Action fallará.
+5. Pon sus estilos en una sección nueva al final de `styles.css`.
+
+**Añadir un campo a un entrenamiento, serie o ejercicio**
+- IndexedDB no necesita esquema: basta con empezar a escribir el campo. Trata siempre su ausencia (`w.campo ?? valorPorDefecto`), porque los datos antiguos y las copias importadas no lo tendrán.
+- Si el campo afecta a los cálculos, cámbialo en `stats.js` y revisa que `prune` lo conserve (copia la serie con `...s`).
+
+**Añadir un ajuste**
+- Lee y escribe con `db.getMeta('clave', porDefecto)` / `db.setMeta('clave', valor)`, pinta el control en `settings.js` y documenta la clave en el §5.2.
+
+**Añadir ejercicios al catálogo inicial**
+- Añádelos en `data/exercises.js` con un id nuevo y estable.
+- ⚠️ `seedIfEmpty` solo se ejecuta una vez (`meta.seeded`), así que **quien ya use la app no los recibirá**. Para que les lleguen, añade una migración: por ejemplo, una clave `seedVersion` en `meta` y un `put` de los ejercicios nuevos si la versión es menor.
+
+**Cambiar el esquema de IndexedDB** (nuevo store o índice)
+- Sube `DB_VERSION` en `db.js` y añade la creación en `onupgradeneeded`, comprobando `oldVersion` para no recrear lo que ya existe. Añade el store a `STORES` para que entre en exportar e importar.
+
+**Nueva métrica o gráfica**
+- El cálculo va en `stats.js` (función pura) y el dibujo en la vista. Para gráficas, reutiliza `chartSvg` (`exercise-detail.js`) o `sparkline` (`progress.js`).
+
+**Cambiar colores o tipografía**
+- Cambia los tokens de `:root` en `styles.css`, y también `theme_color` y `background_color` en `manifest.webmanifest` y `<meta name="theme-color">` en `index.html`.
+
+---
+
+## 13. Probar los cambios
+
+No hay tests automáticos. El procedimiento que se ha usado es este:
+
+1. **Servidor local**: `python3 -m http.server 8000` y abrir `http://localhost:8000`. En local el SW funciona en modo desarrollo y siempre sirve lo último.
+2. **Con datos reales**: en Ajustes → Importar, carga `datos/gymlog-historial.json` (o una exportación tuya) con «Añadir a mis datos».
+3. **Prueba automática con Firefox sin interfaz**: `geckodriver` + Firefox `-headless --width=390 --height=844`, manejados desde Python con peticiones WebDriver HTTP (sin librerías). Así se navega por las rutas, se hace clic con `execute/sync`, se importan datos llamando a `import('/js/db.js')` y se hacen capturas. Merece la pena comprobar siempre:
+   - que todos los módulos cargan: `import('/js/x.js')` sin error;
+   - que no aparece «Algo ha fallado» en ninguna pantalla;
+   - el flujo completo: empezar → añadir ejercicios → marcar series → terminar → ver en el calendario.
+4. **Actualizaciones**: sirve una copia con `VERSION='aaa'`, ábrela, cambia a `'bbb'`, llama a `reg.update()` y comprueba que sale el aviso y que al pulsar «Actualizar» se recarga con la versión nueva.
+
+---
+
+## 14. Limitaciones conocidas y deuda técnica
+
+| Tema | Detalle |
+|---|---|
+| Datos en un solo dispositivo | Si se borran los datos del navegador, se pierde todo lo que no esté exportado. No hay sincronización. |
+| Sin tests automáticos | `stats.js` es puro y sería lo primero que conviene cubrir. |
+| Descanso | Solo avisa con la app abierta: no hay notificaciones push. |
+| Semilla de ejercicios | No se actualiza para quien ya tiene datos (ver §12). |
+| Recargas completas | Renombrar o cambiar ajustes de un ejercicio hace `location.reload()` en lugar de repintar la vista. |
+| 1RM con peso por lado | Se calcula con el número por lado: sirve para el progreso, pero no es el 1RM total real. |
+| Rendimiento | Las vistas cargan todos los entrenamientos (`getAll`) y calculan en memoria. Va sobrado para miles de entrenos; si algún día no, usar el índice `date`. |
+| Versiones viejas | La primera versión publicada (caché `gymlog-v1`) no sabía mostrar el aviso. El SW actual la sustituye directamente (`skipWaiting`). |
